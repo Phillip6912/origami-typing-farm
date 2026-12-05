@@ -1,824 +1,920 @@
 import {
-  FARM_META,
+  AVATARS,
   CROPS,
+  RARITIES,
+  FORAGE_ITEMS,
   ANIMALS,
-  FORAGE_POOL,
-  DECORATIONS,
-  PLOT_UNLOCK_COSTS,
-  expForNextLevel,
+  getCropAlmanacId,
+  getTotalAlmanacCount,
 } from './data/farm_items.js';
-import { pickRandomWordZh } from './data/words_zh.js';
-import { pickRandomWordEn } from './data/words_en.js';
-import { getCropStageSVG, getAnimalSVG, getForageSVG, getDecorationSVG } from './svg_origami.js';
-import { loadFarmState, saveFarmState, resetFarmState } from './storage.js';
-import { TypingSession } from './typing.js';
+import {
+  loadFarmState,
+  saveFarmState,
+  resetFarmState,
+  pickWordForFarm,
+} from './storage.js';
+import { FarmCanvasWorld } from './canvas_world.js';
+import {
+  getAvatarSVG,
+  getCropAlmanacSVG,
+  getForageAlmanacSVG,
+  getAnimalAlmanacSVG,
+} from './svg_origami.js';
 import { soundFX } from './audio.js';
 
-let currentFarmId = null;
+// ================= STATE =================
+let selectedSetupLang = 'zh';
+let selectedSetupAvatar = 'denim_boy';
+let activeLang = null;
 let state = null;
-let activeDockTab = 'seeds';
-let passiveTimer = null;
-let lastActionContext = null;
+let isGameStarted = false;
+let isComposing = false;
+let wordStartMs = null;
+let almanacTab = 'crops';
+let toastTimer = null;
+let lastFrameTime = performance.now();
 
-// DOM References
-const gateScreen = document.getElementById('gate-screen');
-const gameScreen = document.getElementById('game-screen');
-const gateArtZh = document.getElementById('gate-art-zh');
-const gateArtEn = document.getElementById('gate-art-en');
-const gateStatsZh = document.getElementById('gate-stats-zh');
-const gateStatsEn = document.getElementById('gate-stats-en');
+// DOM Refs
+const canvas = document.getElementById('farm-canvas');
+const world = new FarmCanvasWorld(canvas);
 
-const hudFarmName = document.getElementById('hud-farm-name');
-const hudModePill = document.getElementById('hud-mode-pill');
-const hudLevel = document.getElementById('hud-level');
-const hudExpBar = document.getElementById('hud-exp-bar');
-const hudCoins = document.getElementById('hud-coins');
-const hudStreak = document.getElementById('hud-streak');
-const difficultySelect = document.getElementById('difficulty-select');
-const toggleHintBtn = document.getElementById('toggle-hint-btn');
-const soundBtn = document.getElementById('sound-btn');
+const hudTop = document.getElementById('hud-top');
+const hudFarmBtn = document.getElementById('hud-farm-btn');
+const hudFarmBadge = document.getElementById('hud-farm-badge');
+const hudDayIcon = document.getElementById('hud-day-icon');
+const hudDayText = document.getElementById('hud-day-text');
+const hudEnergyPips = document.getElementById('hud-energy-pips');
+const hudEnergyNum = document.getElementById('hud-energy-num');
+const hudGold = document.getElementById('hud-gold');
+const hudAlmanacCount = document.getElementById('hud-almanac-count');
+const almanacBadge = document.getElementById('almanac-badge');
 
-const plotsGrid = document.getElementById('plots-grid');
-const pastureMeadow = document.getElementById('pasture-meadow');
-const forageRow = document.getElementById('forage-row');
-const decoLayer = document.getElementById('deco-layer');
-const dockItems = document.getElementById('dock-items');
-const cozyTipBanner = document.getElementById('cozy-tip-banner');
-const floatingFxLayer = document.getElementById('floating-fx-layer');
-const autoNextCheckbox = document.getElementById('auto-next-checkbox');
+const typingDock = document.getElementById('typing-dock');
+const typingForm = document.getElementById('typing-form');
+const typingInput = document.getElementById('typing-input');
+const zhuyinToggleWrap = document.getElementById('zhuyin-toggle-wrap');
+const zhuyinCheckbox = document.getElementById('zhuyin-checkbox');
+const typingHelperRow = document.getElementById('typing-helper-row');
+const stageToast = document.getElementById('stage-toast');
 
-const typingSession = new TypingSession({
-  overlay: document.getElementById('typing-overlay'),
-  input: document.getElementById('typing-input'),
-  inputWrap: document.getElementById('typing-input-wrap'),
-  targetDisplay: document.getElementById('typing-target-display'),
-  hintTop: document.getElementById('typing-hint-top'),
-  statusMsg: document.getElementById('typing-status-msg'),
-  keyboardEl: document.getElementById('origami-keyboard'),
-  badgeEl: document.getElementById('typing-badge'),
-  titleEl: document.getElementById('typing-action-title'),
-  rewardEl: document.getElementById('typing-reward-preview'),
-  artEl: document.getElementById('typing-art'),
-});
+const setupModal = document.getElementById('setup-modal');
+const daySummaryModal = document.getElementById('day-summary-modal');
+const almanacModal = document.getElementById('almanac-modal');
+const statsModal = document.getElementById('stats-modal');
+const settingsModal = document.getElementById('settings-modal');
+const certModal = document.getElementById('cert-modal');
 
-// ================= INITIALIZATION =================
+// ================= INIT & LOOP =================
 function init() {
-  renderGateScreen();
-  updateSoundIcon();
+  renderSetupModal();
+  bindEvents();
+  requestAnimationFrame(gameLoop);
+  setInterval(tickPracticeTimer, 1000);
+}
 
-  document.getElementById('enter-zh-btn').addEventListener('click', () => enterFarm('zh'));
-  document.getElementById('enter-en-btn').addEventListener('click', () => enterFarm('en'));
-  document.getElementById('back-gate-btn').addEventListener('click', exitToGate);
+function gameLoop(now) {
+  const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
+  lastFrameTime = now;
+  world.update(dt);
+  world.render(state, isGameStarted ? typingInput.value : '');
+  requestAnimationFrame(gameLoop);
+}
 
-  document.getElementById('gate-help-btn').addEventListener('click', () => openModal('help-modal', false));
-  document.getElementById('help-btn').addEventListener('click', () => openModal('help-modal', true));
-  document.getElementById('almanac-btn').addEventListener('click', openAlmanacModal);
+function tickPracticeTimer() {
+  if (!isGameStarted || !state) return;
+  const anyModalOpen = [setupModal, daySummaryModal, almanacModal, statsModal, settingsModal, certModal]
+    .some((m) => !m.classList.contains('hidden'));
+  if (!anyModalOpen) {
+    state.stats.practiceSeconds += 1;
+    if (state.stats.practiceSeconds % 10 === 0) {
+      saveFarmState(activeLang, state);
+    }
+  }
+}
 
-  document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+// ================= EVENTS =================
+function bindEvents() {
+  // Setup Modal
+  document.getElementById('setup-lang-zh').addEventListener('click', () => {
+    selectedSetupLang = 'zh';
+    updateSetupSelectionUI();
+  });
+  document.getElementById('setup-lang-en').addEventListener('click', () => {
+    selectedSetupLang = 'en';
+    updateSetupSelectionUI();
+  });
+  document.getElementById('setup-start-btn').addEventListener('click', () => {
+    startFarm(selectedSetupLang, selectedSetupAvatar);
+  });
+
+  // Top HUD
+  hudFarmBtn.addEventListener('click', () => openSettingsModal());
+  document.getElementById('btn-almanac').addEventListener('click', openAlmanacModal);
+  document.getElementById('btn-stats').addEventListener('click', openStatsModal);
+  document.getElementById('btn-settings').addEventListener('click', openSettingsModal);
+
+  // Close Modals
+  document.querySelectorAll('[data-close]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      document.getElementById(btn.dataset.closeModal).classList.add('hidden');
+      document.getElementById(btn.dataset.close).classList.add('hidden');
+      focusTypingInput();
     });
   });
 
-  document.querySelectorAll('.modal-backdrop').forEach((backdrop) => {
-    backdrop.addEventListener('click', (e) => {
-      if (e.target === backdrop) backdrop.classList.add('hidden');
-    });
+  // Canvas click focuses typing input
+  canvas.addEventListener('click', () => {
+    if (isGameStarted) focusTypingInput();
   });
 
-  document.getElementById('typing-close-btn').addEventListener('click', () => {
-    typingSession.close();
-  });
-
-  document.getElementById('typing-skip-word-btn').addEventListener('click', () => {
-    if (!typingSession.active) return;
-    typingSession.setWord(pickWord(currentFarmId, state.difficulty));
-  });
-
-  difficultySelect.addEventListener('change', () => {
+  // Zhuyin Toggle
+  zhuyinCheckbox.addEventListener('change', () => {
     if (!state) return;
-    state.difficulty = Number(difficultySelect.value);
-    saveFarmState(currentFarmId, state);
+    state.showZhuyin = zhuyinCheckbox.checked;
+    saveFarmState(activeLang, state);
+    focusTypingInput();
   });
 
-  toggleHintBtn.addEventListener('click', () => {
-    if (!state) return;
-    state.showHints = !state.showHints;
-    saveFarmState(currentFarmId, state);
-    updateHintButton();
-    typingSession.updateHintsVisibility(state.showHints);
+  // Typing Input & IME
+  typingInput.addEventListener('compositionstart', () => {
+    isComposing = true;
+    if (!wordStartMs) wordStartMs = performance.now();
+  });
+  typingInput.addEventListener('compositionend', () => {
+    isComposing = false;
+  });
+  typingInput.addEventListener('input', () => {
+    if (!wordStartMs && typingInput.value.trim().length > 0) {
+      wordStartMs = performance.now();
+    }
+    if (typingInput.value.trim().length === 0) {
+      wordStartMs = null;
+    }
+    if (!isComposing) {
+      soundFX.playKeyTap();
+    }
   });
 
-  soundBtn.addEventListener('click', () => {
-    soundFX.toggleMute();
-    updateSoundIcon();
+  typingForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (!isGameStarted || !state || world.avatar.walking) return;
+    handleWordSubmit();
   });
 
-  document.querySelectorAll('.dock-tab').forEach((tab) => {
+  // Day Summary -> Evening Market
+  document.getElementById('enter-evening-btn').addEventListener('click', () => {
+    daySummaryModal.classList.add('hidden');
+    enterEveningMarket();
+  });
+
+  // Almanac Tabs
+  document.querySelectorAll('[data-almanac-tab]').forEach((tab) => {
     tab.addEventListener('click', () => {
-      activeDockTab = tab.dataset.tab;
-      document.querySelectorAll('.dock-tab').forEach((t) => t.classList.remove('active'));
+      almanacTab = tab.dataset.almanacTab;
+      document.querySelectorAll('[data-almanac-tab]').forEach((t) => t.classList.remove('active'));
       tab.classList.add('active');
-      renderDock();
+      renderAlmanacGrid();
     });
   });
 
-  document.getElementById('quick-task-btn').addEventListener('click', triggerNextCozyTask);
+  // Settings Controls
+  document.getElementById('settings-difficulty').addEventListener('change', (e) => {
+    if (!state) return;
+    state.difficulty = Number(e.target.value);
+    refreshAllStageWords();
+    saveFarmState(activeLang, state);
+    showToast('已更新題庫難度，並換上新詞彙！');
+  });
 
-  document.getElementById('reset-current-farm-btn').addEventListener('click', () => {
-    if (!currentFarmId) return;
-    const farmName = FARM_META[currentFarmId].name;
-    if (window.confirm(`確定要重置「${farmName}」的所有進度嗎？另一座農場不會受到影響。`)) {
-      state = resetFarmState(currentFarmId);
-      document.getElementById('help-modal').classList.add('hidden');
-      renderAll();
-      showToast('已重新整理好新的摺紙農田囉！🌱');
+  document.getElementById('toggle-sfx-btn').addEventListener('click', () => {
+    soundFX.setSfxEnabled(!soundFX.sfxEnabled);
+    updateSettingsToggleButtons();
+  });
+  document.getElementById('toggle-key-sfx-btn').addEventListener('click', () => {
+    soundFX.setKeySfxEnabled(!soundFX.keySfxEnabled);
+    updateSettingsToggleButtons();
+  });
+  document.getElementById('toggle-zhuyin-btn').addEventListener('click', () => {
+    if (!state) return;
+    state.showZhuyin = !state.showZhuyin;
+    zhuyinCheckbox.checked = state.showZhuyin;
+    saveFarmState(activeLang, state);
+    updateSettingsToggleButtons();
+  });
+
+  document.getElementById('btn-reset-farm').addEventListener('click', () => {
+    if (!state) return;
+    const label = activeLang === 'zh' ? '中文農場' : 'English Farm';
+    if (window.confirm(`確定要重新開始「${label}」嗎？另一座農場的進度會完整保留。`)) {
+      state = resetFarmState(activeLang, state.avatarId);
+      world.snapAvatarTo(0.34, 0.44);
+      settingsModal.classList.add('hidden');
+      syncHUD();
+      showToast(`已重新整理好「${label}」囉！🌱`);
+      focusTypingInput();
     }
   });
+
+  // Certificate
+  document.getElementById('btn-certificate').addEventListener('click', () => {
+    settingsModal.classList.add('hidden');
+    certModal.classList.remove('hidden');
+  });
+  document.getElementById('cert-render-btn').addEventListener('click', renderCertificate);
+  document.getElementById('cert-download-btn').addEventListener('click', downloadCertificate);
 }
 
-// ================= GATE SCREEN =================
-function renderGateScreen() {
-  gateArtZh.innerHTML = `
-    <div style="width:74px;height:74px">${getCropStageSVG('sakura', 3)}</div>
-    <div style="width:68px;height:68px;margin-left:-10px">${getAnimalSVG('crane')}</div>
-  `;
-  gateArtEn.innerHTML = `
-    <div style="width:74px;height:74px">${getCropStageSVG('sunflower', 3)}</div>
-    <div style="width:68px;height:68px;margin-left:-10px">${getAnimalSVG('bunny')}</div>
-  `;
+// ================= SETUP & SWITCHING =================
+function renderSetupModal() {
+  const zhSaved = loadFarmState('zh');
+  const enSaved = loadFarmState('en');
+  document.getElementById('setup-meta-zh').textContent = `第 ${zhSaved.day} 天・${zhSaved.gold} 🪙`;
+  document.getElementById('setup-meta-en').textContent = `Day ${enSaved.day}・${enSaved.gold} 🪙`;
 
-  renderGateStats('zh', gateStatsZh);
-  renderGateStats('en', gateStatsEn);
-}
+  selectedSetupAvatar = zhSaved.avatarId || 'denim_boy';
+  const grid = document.getElementById('setup-avatar-grid');
+  grid.innerHTML = AVATARS.map((av) => `
+    <button type="button" class="avatar-card ${av.id === selectedSetupAvatar ? 'active' : ''}" data-avatar="${av.id}">
+      <div class="avatar-preview">${getAvatarSVG(av)}</div>
+      <span class="avatar-name">${av.name}</span>
+    </button>
+  `).join('');
 
-function renderGateStats(farmId, targetEl) {
-  const saved = loadFarmState(farmId);
-  const totalAlmanac = CROPS[farmId].length + ANIMALS[farmId].length + FORAGE_POOL[farmId].length;
-  targetEl.innerHTML = `
-    <span>⭐ Lv.${saved.level}</span>
-    <span>🪙 ${saved.coins}</span>
-    <span>🐾 ${saved.animals.length} 隻</span>
-    <span>📖 ${saved.almanac.length}/${totalAlmanac}</span>
-  `;
-}
-
-function enterFarm(farmId) {
-  currentFarmId = farmId;
-  state = loadFarmState(farmId);
-  activeDockTab = 'seeds';
-
-  document.body.className = FARM_META[farmId].themeClass;
-  gateScreen.classList.add('hidden');
-  gameScreen.classList.remove('hidden');
-
-  difficultySelect.value = String(state.difficulty);
-  updateHintButton();
-  renderAll();
-  startPassiveLoop();
-  soundFX.playFoldSuccess();
-}
-
-function exitToGate() {
-  stopPassiveLoop();
-  typingSession.close();
-  if (currentFarmId && state) {
-    saveFarmState(currentFarmId, state);
-  }
-  currentFarmId = null;
-  state = null;
-  document.body.className = 'theme-gate';
-  gameScreen.classList.add('hidden');
-  gateScreen.classList.remove('hidden');
-  renderGateScreen();
-}
-
-// ================= PASSIVE COZY LOOP =================
-function startPassiveLoop() {
-  stopPassiveLoop();
-  passiveTimer = setInterval(() => {
-    if (!state || !currentFarmId) return;
-    let changed = false;
-    const now = Date.now();
-
-    // Gentle crop growth over time
-    state.plots.forEach((plot) => {
-      if (!plot.unlocked || !plot.cropId || plot.stage >= 3) return;
-      const crop = CROPS[currentFarmId].find((c) => c.id === plot.cropId);
-      const secPerStage = crop ? crop.growSec / 3 : 8;
-      if (now - (plot.lastTickAt || now) >= secPerStage * 1000) {
-        plot.stage += 1;
-        plot.lastTickAt = now;
-        changed = true;
-      }
+  grid.querySelectorAll('.avatar-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      selectedSetupAvatar = card.dataset.avatar;
+      grid.querySelectorAll('.avatar-card').forEach((c) => c.classList.remove('active'));
+      card.classList.add('active');
     });
-
-    // Periodically spawn wild forage if empty slots exist
-    const emptyForage = state.forageSpots.filter((f) => !f.itemId);
-    if (emptyForage.length > 0 && Math.random() < 0.35) {
-      const slotObj = emptyForage[Math.floor(Math.random() * emptyForage.length)];
-      const pool = FORAGE_POOL[currentFarmId];
-      slotObj.itemId = pool[Math.floor(Math.random() * pool.length)].id;
-      changed = true;
-    }
-
-    if (changed) {
-      saveFarmState(currentFarmId, state);
-      renderPlots();
-      renderForage();
-    }
-  }, 3500);
-}
-
-function stopPassiveLoop() {
-  if (passiveTimer) {
-    clearInterval(passiveTimer);
-    passiveTimer = null;
-  }
-}
-
-// ================= RENDERING =================
-function renderAll() {
-  renderHUD();
-  renderDecorations();
-  renderPlots();
-  renderPasture();
-  renderForage();
-  renderDock();
-}
-
-function renderHUD() {
-  const meta = FARM_META[currentFarmId];
-  hudFarmName.textContent = meta.name;
-  hudModePill.textContent = meta.modeLabel;
-  hudLevel.textContent = `Lv.${state.level}`;
-  const needExp = expForNextLevel(state.level);
-  const pct = Math.min(100, Math.round((state.exp / needExp) * 100));
-  hudExpBar.style.width = `${pct}%`;
-  hudCoins.textContent = state.coins;
-  hudStreak.textContent = `連擊 ${state.streak}`;
-}
-
-function renderDecorations() {
-  decoLayer.innerHTML = state.decorations
-    .map((decoId) => `<div class="deco-mini" title="${decoId}">${getDecorationSVG(decoId)}</div>`)
-    .join('');
-}
-
-function renderPlots() {
-  plotsGrid.innerHTML = '';
-  state.plots.forEach((plot) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'plot-tile';
-
-    if (!plot.unlocked) {
-      btn.classList.add('plot-locked');
-      const unlockCost = PLOT_UNLOCK_COSTS[plot.index] || 50;
-      btn.innerHTML = `
-        <span style="font-size:1.35rem">🔒</span>
-        <span class="plot-label">解鎖田地 ${unlockCost}🪙</span>
-      `;
-      btn.addEventListener('click', () => handleUnlockPlot(plot.index, unlockCost, btn));
-    } else if (!plot.cropId) {
-      const seedCrop = getSelectedSeedCrop();
-      btn.innerHTML = `
-        <div class="plot-art" style="opacity:0.55;font-size:1.6rem">🌱</div>
-        <span class="plot-label">種下 ${seedCrop.name}</span>
-      `;
-      btn.addEventListener('click', () => handlePlantPlot(plot.index, btn));
-    } else {
-      const crop = CROPS[currentFarmId].find((c) => c.id === plot.cropId) || CROPS[currentFarmId][0];
-      if (plot.stage >= 3) {
-        btn.classList.add('plot-ripe');
-      }
-      const dots = [0, 1, 2]
-        .map((i) => `<span class="stage-dot ${plot.stage > i ? 'filled' : ''}"></span>`)
-        .join('');
-      const labelText = plot.stage >= 3 ? `✨ 收成 ${crop.name}` : `💧 澆水 ${crop.name}`;
-      btn.innerHTML = `
-        <div class="plot-art">${getCropStageSVG(crop.id, plot.stage)}</div>
-        <div class="plot-stage-dots">${dots}</div>
-        <span class="plot-label">${labelText}</span>
-      `;
-      btn.addEventListener('click', () => handleCropPlot(plot.index, btn));
-    }
-
-    plotsGrid.appendChild(btn);
   });
+
+  updateSetupSelectionUI();
 }
 
-function renderPasture() {
-  pastureMeadow.innerHTML = '';
-  if (state.animals.length === 0) {
-    pastureMeadow.innerHTML = `<div class="empty-pasture-hint">牧場還空空的，快從下方領養一隻摺紙小動物吧！🐾</div>`;
-    return;
+function updateSetupSelectionUI() {
+  document.getElementById('setup-lang-zh').classList.toggle('active', selectedSetupLang === 'zh');
+  document.getElementById('setup-lang-en').classList.toggle('active', selectedSetupLang === 'en');
+}
+
+function startFarm(lang, avatarId) {
+  activeLang = lang;
+  state = loadFarmState(lang);
+  if (avatarId) {
+    state.avatarId = avatarId;
+    saveFarmState(lang, state);
   }
+  isGameStarted = true;
+  setupModal.classList.add('hidden');
+  hudTop.classList.remove('hidden');
+  typingDock.classList.remove('hidden');
+  world.snapAvatarTo(0.28, 0.44);
 
-  state.animals.forEach((animalState, idx) => {
-    const def = ANIMALS[currentFarmId].find((a) => a.id === animalState.animalId);
-    if (!def) return;
-
-    const card = document.createElement('button');
-    card.type = 'button';
-    card.className = 'animal-card';
-
-    let bubbleText = '🍎 餵食';
-    let bubbleClass = 'animal-bubble';
-    if (animalState.productReady) {
-      bubbleText = `🎁 收取${def.product}`;
-      bubbleClass = 'animal-bubble ready';
-    } else if (animalState.fed && !animalState.petted) {
-      bubbleText = '💕 摸摸牠';
-    }
-
-    card.innerHTML = `
-      <span class="${bubbleClass}">${bubbleText}</span>
-      <div class="animal-art">${getAnimalSVG(def.id)}</div>
-      <span class="animal-name">${def.name}</span>
-    `;
-    card.addEventListener('click', () => handleAnimalClick(idx, card));
-    pastureMeadow.appendChild(card);
-  });
+  syncHUD();
+  soundFX.playAction();
+  focusTypingInput();
 }
 
-function renderForage() {
-  forageRow.innerHTML = '';
-  state.forageSpots.forEach((spot) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'forage-spot';
+function syncHUD() {
+  if (!state) return;
+  const isZh = activeLang === 'zh';
+  hudFarmBadge.textContent = isZh ? '🌾 中文農場' : '🌻 English Farm';
+  hudDayIcon.textContent = state.phase === 'day' ? '☀️' : '🌙';
+  hudDayText.textContent = isZh
+    ? `第 ${state.day} 天${state.phase === 'evening' ? ' 傍晚' : ''}`
+    : `Day ${state.day}${state.phase === 'evening' ? ' Eve' : ''}`;
 
-    if (!spot.itemId) {
-      btn.classList.add('forage-empty');
-      btn.disabled = true;
-      btn.innerHTML = `
-        <span style="font-size:1.3rem">🍃</span>
-        <span class="forage-label">等待風吹來...</span>
-      `;
-    } else {
-      const def = FORAGE_POOL[currentFarmId].find((f) => f.id === spot.itemId);
-      btn.innerHTML = `
-        <div class="forage-art">${getForageSVG(def.id)}</div>
-        <span class="forage-label">🧺 採集 ${def.name}</span>
-      `;
-      btn.addEventListener('click', () => handleForageClick(spot.slot, btn));
-    }
-    forageRow.appendChild(btn);
-  });
-}
-
-function renderDock() {
-  document.querySelectorAll('.dock-tab').forEach((t) => {
-    t.classList.toggle('active', t.dataset.tab === activeDockTab);
-  });
-  dockItems.innerHTML = '';
-
-  if (activeDockTab === 'seeds') {
-    CROPS[currentFarmId].forEach((crop) => {
-      const locked = state.level < crop.unlockLv;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `dock-item-btn ${state.selectedSeed === crop.id ? 'selected' : ''}`;
-      btn.disabled = locked;
-      btn.innerHTML = `
-        <div class="dock-item-art">${getCropStageSVG(crop.id, 3)}</div>
-        <div class="dock-item-info">
-          <span class="dock-item-name">${crop.name}</span>
-          <span class="dock-item-sub">${locked ? `🔒 Lv.${crop.unlockLv} 解鎖` : `🌱 ${crop.seedCost}🪙 → 收成 ${crop.sellPrice}🪙`}</span>
-        </div>
-      `;
-      btn.addEventListener('click', () => {
-        state.selectedSeed = crop.id;
-        saveFarmState(currentFarmId, state);
-        renderDock();
-        renderPlots();
-        soundFX.playKeyTap();
-      });
-      dockItems.appendChild(btn);
-    });
-  } else if (activeDockTab === 'animals') {
-    ANIMALS[currentFarmId].forEach((animal) => {
-      const locked = state.level < animal.unlockLv;
-      const fullPasture = state.animals.length >= 6;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'dock-item-btn';
-      btn.disabled = locked || fullPasture;
-      btn.innerHTML = `
-        <div class="dock-item-art">${getAnimalSVG(animal.id)}</div>
-        <div class="dock-item-info">
-          <span class="dock-item-name">${animal.name}</span>
-          <span class="dock-item-sub">${
-            locked
-              ? `🔒 Lv.${animal.unlockLv} 解鎖`
-              : fullPasture
-                ? '牧場已滿 (最多6隻)'
-                : `領養 ${animal.cost}🪙 (${animal.product})`
-          }</span>
-        </div>
-      `;
-      btn.addEventListener('click', () => handleAdoptAnimal(animal, btn));
-      dockItems.appendChild(btn);
-    });
-  } else if (activeDockTab === 'decos') {
-    DECORATIONS[currentFarmId].forEach((deco) => {
-      const owned = state.decorations.includes(deco.id);
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `dock-item-btn ${owned ? 'selected' : ''}`;
-      btn.disabled = owned;
-      btn.innerHTML = `
-        <div class="dock-item-art">${getDecorationSVG(deco.id)}</div>
-        <div class="dock-item-info">
-          <span class="dock-item-name">${deco.name}</span>
-          <span class="dock-item-sub">${owned ? '✅ 已擺放在農莊' : `購買 ${deco.cost}🪙`}</span>
-        </div>
-      `;
-      btn.addEventListener('click', () => handleBuyDecoration(deco, btn));
-      dockItems.appendChild(btn);
-    });
+  // Energy Pips
+  hudEnergyPips.innerHTML = '';
+  for (let i = 0; i < state.maxEnergy; i++) {
+    const pip = document.createElement('span');
+    pip.className = `energy-pip ${i < state.energy ? 'full' : 'empty'}`;
+    hudEnergyPips.appendChild(pip);
   }
-}
+  hudEnergyNum.textContent = `${state.energy}/${state.maxEnergy}`;
+  hudGold.textContent = state.gold;
 
-// ================= GAMEPLAY ACTIONS =================
-function getSelectedSeedCrop() {
-  const list = CROPS[currentFarmId];
-  return list.find((c) => c.id === state.selectedSeed && state.level >= c.unlockLv) || list[0];
-}
-
-function handleUnlockPlot(index, cost, anchorEl) {
-  if (state.coins < cost) {
-    soundFX.playSoftError();
-    showToast(`還差 ${cost - state.coins} 🪙 就能解鎖這塊田囉！`, anchorEl);
-    return;
-  }
-  state.coins -= cost;
-  state.plots[index].unlocked = true;
-  soundFX.playLevelUp();
-  saveFarmState(currentFarmId, state);
-  spawnFX('✨ 新田地解鎖！', anchorEl);
-  renderAll();
-}
-
-function handlePlantPlot(plotIndex, anchorEl) {
-  const crop = getSelectedSeedCrop();
-  // Cozy safeguard: if student is low on coins, make starter seed free so they are never stuck
-  const effectiveCost = state.coins < crop.seedCost && crop.seedCost === 5 ? 0 : crop.seedCost;
-  if (state.coins < effectiveCost) {
-    soundFX.playSoftError();
-    showToast(`紙金幣不夠買「${crop.name}」，先採集野果或照顧小動物賺金幣吧！`, anchorEl);
-    return;
-  }
-
-  openTaskTyping({
-    badge: '🌱 種植摺紙種子',
-    title: `種下 ${crop.name}`,
-    rewardText: effectiveCost === 0 ? '免費公益種子！完成後發芽 +8 EXP' : `花費 ${effectiveCost}🪙 ・ 完成後種下 +8 EXP`,
-    artHtml: getCropStageSVG(crop.id, 0),
-    anchorEl,
-    onDone: () => {
-      state.coins = Math.max(0, state.coins - effectiveCost);
-      state.plots[plotIndex].cropId = crop.id;
-      state.plots[plotIndex].stage = 1;
-      state.plots[plotIndex].lastTickAt = Date.now();
-      unlockAlmanac(crop.id);
-      grantRewards(0, 8, '🌱 種好囉！', anchorEl);
-    },
-  });
-}
-
-function handleCropPlot(plotIndex, anchorEl) {
-  const plot = state.plots[plotIndex];
-  const crop = CROPS[currentFarmId].find((c) => c.id === plot.cropId) || CROPS[currentFarmId][0];
-
-  if (plot.stage < 3) {
-    openTaskTyping({
-      badge: '💧 照料作物',
-      title: `幫 ${crop.name} 澆水`,
-      rewardText: '完成後：作物長大一階 +6 EXP',
-      artHtml: getCropStageSVG(crop.id, plot.stage),
-      anchorEl,
-      onDone: () => {
-        plot.stage = Math.min(3, plot.stage + 1);
-        plot.lastTickAt = Date.now();
-        grantRewards(2, 6, '💧 成長 +1！', anchorEl);
-      },
-    });
+  // Almanac count
+  hudAlmanacCount.textContent = `${state.almanac.length}/${getTotalAlmanacCount()}`;
+  if (state.unreadAlmanac > 0) {
+    almanacBadge.textContent = state.unreadAlmanac;
+    almanacBadge.classList.remove('hidden');
   } else {
-    openTaskTyping({
-      badge: '🧺 歡樂收成',
-      title: `收成 ${crop.name}`,
-      rewardText: `獲得 +${crop.sellPrice}🪙 ・ +${crop.exp} EXP`,
-      artHtml: getCropStageSVG(crop.id, 3),
-      isHarvest: true,
-      anchorEl,
-      onDone: () => {
-        plot.cropId = null;
-        plot.stage = 0;
-        unlockAlmanac(crop.id);
-        grantRewards(crop.sellPrice, crop.exp, `🎉 +${crop.sellPrice}🪙`, anchorEl, true);
-      },
-    });
+    almanacBadge.classList.add('hidden');
   }
+
+  // Bottom Input Mode
+  zhuyinToggleWrap.classList.toggle('hidden', !isZh);
+  zhuyinCheckbox.checked = state.showZhuyin;
+  typingInput.placeholder = isZh ? '輸入畫面上的中文詞彙後按 Enter...' : 'Type a word on screen & press Enter...';
+  typingHelperRow.innerHTML = isZh
+    ? '💡 輸入農田、動物或房子下方的詞彙後按 <kbd>Enter</kbd>，主角就會走過去工作！'
+    : '💡 Type any word on a plot, animal, or house and press <kbd>Enter</kbd>!';
 }
 
-function handleAnimalClick(animalIdx, anchorEl) {
-  const animalState = state.animals[animalIdx];
-  const def = ANIMALS[currentFarmId].find((a) => a.id === animalState.animalId);
-  if (!def) return;
-
-  if (animalState.productReady) {
-    openTaskTyping({
-      badge: '🎁 牧場禮物',
-      title: `收取 ${def.name} 的${def.product}`,
-      rewardText: `獲得 +${def.reward}🪙 ・ +${def.exp} EXP`,
-      artHtml: getAnimalSVG(def.id),
-      isHarvest: true,
-      anchorEl,
-      onDone: () => {
-        animalState.productReady = false;
-        animalState.fed = false;
-        animalState.petted = false;
-        unlockAlmanac(def.id);
-        grantRewards(def.reward, def.exp, `🎁 ${def.product} +${def.reward}🪙`, anchorEl, true);
-      },
-    });
-  } else if (!animalState.fed) {
-    openTaskTyping({
-      badge: '🍎 餵食時間',
-      title: `餵 ${def.name} 吃點心`,
-      rewardText: '獲得 +4🪙 ・ +7 EXP（小動物會很開心！）',
-      artHtml: getAnimalSVG(def.id),
-      anchorEl,
-      onDone: () => {
-        animalState.fed = true;
-        grantRewards(4, 7, '🍎 吃飽飽！', anchorEl);
-      },
-    });
-  } else {
-    openTaskTyping({
-      badge: '💕 摸摸互動',
-      title: `摸摸 ${def.name} 的頭`,
-      rewardText: `獲得 +5🪙 ・ 準備好禮物「${def.product}」！`,
-      artHtml: getAnimalSVG(def.id),
-      anchorEl,
-      onDone: () => {
-        animalState.petted = true;
-        animalState.productReady = true;
-        grantRewards(5, 8, `💕 禮物準備好囉！`, anchorEl);
-      },
-    });
-  }
+function focusTypingInput() {
+  setTimeout(() => typingInput.focus(), 20);
 }
 
-function handleForageClick(slotIdx, anchorEl) {
-  const spot = state.forageSpots[slotIdx];
-  if (!spot || !spot.itemId) return;
-  const def = FORAGE_POOL[currentFarmId].find((f) => f.id === spot.itemId);
-  if (!def) return;
+// ================= CORE TYPING ACTION HANDLER =================
+function collectUsedWords() {
+  const used = new Set();
+  if (!state) return used;
+  state.plots.forEach((p) => p.word && used.add(p.word.text));
+  state.forageSpots.forEach((f) => f.word && used.add(f.word.text));
+  state.animals.forEach((a) => a.word && used.add(a.word.text));
+  state.marketOffers.forEach((m) => m.word && used.add(m.word.text));
+  return used;
+}
 
-  openTaskTyping({
-    badge: '🧺 自然採集',
-    title: `採集 ${def.name}`,
-    rewardText: `獲得 +${def.reward}🪙 ・ +${def.exp} EXP`,
-    artHtml: getForageSVG(def.id),
-    isHarvest: true,
-    anchorEl,
-    onDone: () => {
-      spot.itemId = null;
+function refreshAllStageWords() {
+  const used = new Set();
+  state.plots.forEach((p) => { p.word = pickWordForFarm(activeLang, state.difficulty, used); });
+  state.forageSpots.forEach((f) => { f.word = pickWordForFarm(activeLang, state.difficulty, used); });
+  state.animals.forEach((a) => { a.word = pickWordForFarm(activeLang, state.difficulty, used); });
+  state.marketOffers.forEach((m) => { m.word = pickWordForFarm(activeLang, state.difficulty, used); });
+}
+
+function handleWordSubmit() {
+  const raw = typingInput.value.trim();
+  if (!raw) return;
+
+  state.stats.attemptsCount += 1;
+  const targets = world.getActiveTargets(state);
+  const normInput = activeLang === 'en' ? raw.toLowerCase() : raw;
+
+  const matched = targets.find((t) => {
+    const w = activeLang === 'en' ? t.word.text.toLowerCase() : t.word.text;
+    return w === normInput;
+  });
+
+  if (!matched) {
+    soundFX.playSoftError();
+    shakeInput();
+    showToast(activeLang === 'zh' ? `畫面上沒有「${raw}」喔，再看仔細一點！` : `No "${raw}" found on the farm!`);
+    saveFarmState(activeLang, state);
+    return;
+  }
+
+  // Check energy
+  if (matched.energyCost > state.energy) {
+    soundFX.playSoftError();
+    shakeInput();
+    showToast(activeLang === 'zh'
+      ? '體力用完囉！輸入「回家」進屋休息吧 🏠'
+      : 'Out of energy! Type "home" to rest 🏠');
+    return;
+  }
+
+  // Record typing stats
+  const elapsedMs = wordStartMs ? Math.max(400, Math.min(20000, performance.now() - wordStartMs)) : 1800;
+  wordStartMs = null;
+  state.stats.wordsCount += 1;
+  state.stats.charsCount += matched.word.text.length;
+  state.todayWords += 1;
+
+  if (matched.type !== 'home' && matched.type !== 'sleep') {
+    const key = matched.word.text;
+    const prev = state.stats.wordTimings[key] || { totalMs: 0, count: 0, zhuyin: matched.word.zhuyin?.join(' ') || '' };
+    prev.totalMs += elapsedMs;
+    prev.count += 1;
+    state.stats.wordTimings[key] = prev;
+  }
+
+  typingInput.value = '';
+  saveFarmState(activeLang, state);
+
+  // Walk avatar to target and execute action
+  world.walkTo(matched.nx, matched.ny, () => executeTargetAction(matched));
+}
+
+function executeTargetAction(target) {
+  const used = collectUsedWords();
+
+  if (target.type === 'home') {
+    soundFX.playAction();
+    openDaySummaryModal();
+    return;
+  }
+
+  if (target.type === 'sleep') {
+    sleepAndAdvanceDay();
+    return;
+  }
+
+  if (target.type === 'plot') {
+    const plot = state.plots[target.index];
+    state.energy = Math.max(0, state.energy - 1);
+
+    if (plot.kind === 'weed' || plot.kind === 'rock') {
+      const reward = plot.kind === 'weed' ? 10 : 12;
+      plot.kind = 'tilled';
+      plot.word = pickWordForFarm(activeLang, state.difficulty, used);
+      awardGold(reward, target.nx, target.ny);
+      soundFX.playAction();
+      world.spawnConfetti(target.nx, target.ny, 8);
+    } else if (plot.kind === 'tilled') {
+      const crop = CROPS[Math.floor(Math.random() * CROPS.length)];
+      plot.kind = 'crop';
+      plot.cropId = crop.id;
+      plot.rarity = rollRarity();
+      plot.stage = 1;
+      plot.wateredToday = false;
+      plot.word = pickWordForFarm(activeLang, state.difficulty, used);
+      soundFX.playAction();
+      world.spawnFloatingText(target.nx, target.ny, `🌱 ${activeLang === 'zh' ? crop.name : crop.nameEn}`, '#458a3d');
+    } else if (plot.kind === 'crop' && plot.stage < 3) {
+      plot.wateredToday = true;
+      plot.word = pickWordForFarm(activeLang, state.difficulty, used);
+      soundFX.playAction();
+      world.spawnFloatingText(target.nx, target.ny, activeLang === 'zh' ? '💧 澆水完成' : '💧 Watered!', '#3a84bd');
+    } else if (plot.kind === 'crop' && plot.stage >= 3) {
+      const crop = CROPS.find((c) => c.id === plot.cropId) || CROPS[0];
+      const rar = RARITIES.find((r) => r.id === plot.rarity) || RARITIES[0];
+      const bonusMult = 1 + state.upgrades.bonusLv * 0.15;
+      const reward = Math.round(crop.baseGold * rar.mult * bonusMult);
+      unlockAlmanac(getCropAlmanacId(crop.id, rar.id));
+
+      plot.kind = 'tilled';
+      plot.cropId = null;
+      plot.stage = 0;
+      plot.wateredToday = false;
+      plot.word = pickWordForFarm(activeLang, state.difficulty, used);
+
+      awardGold(reward, target.nx, target.ny);
+      soundFX.playHarvest();
+      world.spawnConfetti(target.nx, target.ny, 16);
+    }
+  } else if (target.type === 'forage') {
+    const spot = state.forageSpots[target.index];
+    const item = FORAGE_ITEMS.find((f) => f.id === spot.itemId) || FORAGE_ITEMS[0];
+    state.energy = Math.max(0, state.energy - 1);
+    spot.harvestedToday = true;
+    unlockAlmanac(`forage_${item.id}`);
+
+    const reward = Math.round(item.gold * (1 + state.upgrades.bonusLv * 0.15));
+    awardGold(reward, target.nx, target.ny);
+    soundFX.playHarvest();
+    world.spawnConfetti(target.nx, target.ny, 12);
+    showToast(`🧺 採集到「${activeLang === 'zh' ? item.name : item.nameEn}」！`);
+  } else if (target.type === 'animal') {
+    const animal = state.animals[target.index];
+    const def = ANIMALS.find((a) => a.id === animal.animalId) || ANIMALS[0];
+
+    if (animal.giftReady) {
+      state.energy = Math.max(0, state.energy - 1);
+      animal.giftReady = false;
+      animal.fedToday = false;
+      animal.pettedToday = false;
       unlockAlmanac(def.id);
-      grantRewards(def.reward, def.exp, `🧺 +${def.reward}🪙`, anchorEl, true);
-    },
-  });
-}
-
-function handleAdoptAnimal(animalDef, anchorEl) {
-  if (state.animals.length >= 6) return;
-  if (state.coins < animalDef.cost) {
-    soundFX.playSoftError();
-    showToast(`還差 ${animalDef.cost - state.coins} 🪙 就能領養 ${animalDef.name}！`, anchorEl);
-    return;
+      awardGold(def.reward, target.nx, target.ny);
+      soundFX.playHarvest();
+      world.spawnConfetti(target.nx, target.ny, 12);
+      showToast(`🎁 收到 ${activeLang === 'zh' ? def.name : def.nameEn} 的禮物！`);
+    } else if (!animal.fedToday) {
+      state.energy = Math.max(0, state.energy - 1);
+      animal.fedToday = true;
+      awardGold(4, target.nx, target.ny);
+      soundFX.playAction();
+      world.spawnFloatingText(target.nx, target.ny, '🍎 開心吃飽！', '#d16b2c');
+    } else {
+      animal.pettedToday = true;
+      animal.giftReady = true;
+      soundFX.playAction();
+      world.spawnFloatingText(target.nx, target.ny, '💕 準備禮物中！', '#d65a7b');
+    }
+    animal.word = pickWordForFarm(activeLang, state.difficulty, used);
+  } else if (target.type === 'market') {
+    const offer = state.marketOffers[target.index];
+    if (state.gold < offer.cost) {
+      soundFX.playSoftError();
+      showToast(activeLang === 'zh' ? `金幣還差 ${offer.cost - state.gold} 🪙 喔！` : `Need ${offer.cost - state.gold} more coins!`);
+      return;
+    }
+    state.gold -= offer.cost;
+    offer.purchased = true;
+    applyMarketOffer(offer);
+    soundFX.playUpgrade();
+    world.spawnConfetti(target.nx, target.ny, 16);
   }
-  state.coins -= animalDef.cost;
-  state.animals.push({
-    uid: `${currentFarmId}_${animalDef.id}_${Date.now()}`,
-    animalId: animalDef.id,
-    fed: false,
-    petted: false,
-    productReady: false,
-    happiness: 1,
-  });
-  unlockAlmanac(animalDef.id);
-  soundFX.playLevelUp();
-  saveFarmState(currentFarmId, state);
-  spawnFX(`🐾 歡迎 ${animalDef.name}！`, anchorEl, true);
-  renderAll();
+
+  saveFarmState(activeLang, state);
+  syncHUD();
 }
 
-function handleBuyDecoration(deco, anchorEl) {
-  if (state.decorations.includes(deco.id)) return;
-  if (state.coins < deco.cost) {
-    soundFX.playSoftError();
-    showToast(`還差 ${deco.cost - state.coins} 🪙 就能擺放 ${deco.name}！`, anchorEl);
-    return;
+function rollRarity() {
+  const goldenChance = 0.08 + state.upgrades.goldenLv * 0.08;
+  const rareChance = 0.22 + state.upgrades.goldenLv * 0.1;
+  const r = Math.random();
+  if (r < goldenChance) return 'gold';
+  if (r < goldenChance + rareChance) return 'rare';
+  return 'normal';
+}
+
+function awardGold(amount, nx, ny) {
+  state.gold += amount;
+  state.todayGold += amount;
+  world.spawnFloatingText(nx, ny, `+${amount} 🪙`, '#c97a16');
+  world.spawnFlyingCoins(nx, ny, Math.min(6, Math.max(2, Math.floor(amount / 6))));
+}
+
+function unlockAlmanac(id) {
+  if (!state.almanac.includes(id)) {
+    state.almanac.push(id);
+    state.unreadAlmanac += 1;
   }
-  state.coins -= deco.cost;
-  state.decorations.push(deco.id);
-  soundFX.playLevelUp();
-  saveFarmState(currentFarmId, state);
-  spawnFX(`🎏 擺放了 ${deco.name}！`, anchorEl, true);
-  renderAll();
 }
 
-// ================= TYPING TASK ORCHESTRATION =================
-function pickWord(farmId, difficulty) {
-  return farmId === 'zh' ? pickRandomWordZh(difficulty) : pickRandomWordEn(difficulty);
+// ================= DAY / EVENING / SLEEP LOOP =================
+function openDaySummaryModal() {
+  document.getElementById('summary-title').textContent =
+    activeLang === 'zh' ? `🌅 第 ${state.day} 天・辛苦了！` : `🌅 Day ${state.day} Complete!`;
+  document.getElementById('summary-stats-box').innerHTML = `
+    <div class="summary-stat-item">
+      <span class="summary-stat-val">+${state.todayGold} 🪙</span>
+      <span class="summary-stat-lbl">今日賺取金幣</span>
+    </div>
+    <div class="summary-stat-item">
+      <span class="summary-stat-val">${state.todayWords} 詞</span>
+      <span class="summary-stat-lbl">今日完成打字</span>
+    </div>
+  `;
+  daySummaryModal.classList.remove('hidden');
 }
 
-function openTaskTyping({ badge, title, rewardText, artHtml, anchorEl, isHarvest = false, onDone }) {
-  lastActionContext = { anchorEl };
-  const wordObj = pickWord(currentFarmId, state.difficulty);
-  typingSession.open({
-    farmId: currentFarmId,
-    showHints: state.showHints,
-    badge,
-    title,
-    rewardText,
-    artHtml,
-    wordObj,
-    onMistake: () => {
-      state.streak = 0;
-      renderHUD();
-    },
-    onComplete: () => {
-      state.streak += 1;
-      state.bestStreak = Math.max(state.bestStreak, state.streak);
-      state.wordsCompleted += 1;
-      if (isHarvest) {
-        soundFX.playHarvest();
-      } else {
-        soundFX.playFoldSuccess();
+function enterEveningMarket() {
+  state.phase = 'evening';
+  state.marketOffers = buildMarketOffers();
+  world.snapAvatarTo(0.32, 0.62);
+  saveFarmState(activeLang, state);
+  syncHUD();
+  focusTypingInput();
+}
+
+function buildMarketOffers() {
+  const used = collectUsedWords();
+  const offers = [];
+
+  if (state.upgrades.energyLv < 4) {
+    const cost = 20 + state.upgrades.energyLv * 15;
+    offers.push({
+      kind: 'energy',
+      title: activeLang === 'zh' ? '體力毛巾' : 'Cozy Towel',
+      subtitle: `⚡ ${state.maxEnergy} → ${state.maxEnergy + 2}`,
+      cost,
+      purchased: false,
+      word: pickWordForFarm(activeLang, state.difficulty, used),
+    });
+  }
+
+  if (!state.forageUnlocked) {
+    offers.push({
+      kind: 'bridge',
+      title: activeLang === 'zh' ? '過河小橋' : 'River Bridge',
+      subtitle: activeLang === 'zh' ? '解鎖森林採集區' : 'Unlock Foraging',
+      cost: 20,
+      purchased: false,
+      word: pickWordForFarm(activeLang, state.difficulty, used),
+    });
+  }
+
+  const ownedIds = new Set(state.animals.map((a) => a.animalId));
+  const nextAnimal = ANIMALS.find((a) => !ownedIds.has(a.id));
+  if (nextAnimal && state.animals.length < 6) {
+    offers.push({
+      kind: 'animal',
+      animalId: nextAnimal.id,
+      title: activeLang === 'zh' ? `領養 ${nextAnimal.name}` : `Adopt ${nextAnimal.nameEn}`,
+      subtitle: activeLang === 'zh' ? `產出 ${nextAnimal.product}` : `Gives gifts!`,
+      cost: nextAnimal.cost,
+      purchased: false,
+      word: pickWordForFarm(activeLang, state.difficulty, used),
+    });
+  }
+
+  offers.push({
+    kind: 'golden',
+    title: activeLang === 'zh' ? '黃金魔法肥料' : 'Magic Fertilizer',
+    subtitle: activeLang === 'zh' ? '稀有作物機率提升' : 'More rare crops!',
+    cost: 25 + state.upgrades.goldenLv * 15,
+    purchased: false,
+    word: pickWordForFarm(activeLang, state.difficulty, used),
+  });
+
+  return offers.slice(0, 4);
+}
+
+function applyMarketOffer(offer) {
+  const used = collectUsedWords();
+  if (offer.kind === 'energy') {
+    state.upgrades.energyLv += 1;
+    state.maxEnergy += 2;
+    state.energy = state.maxEnergy;
+    showToast(`⚡ 體力上限提升到 ${state.maxEnergy}！`);
+  } else if (offer.kind === 'bridge') {
+    state.forageUnlocked = true;
+    showToast('🌉 過河小橋蓋好囉，明天可以去對岸採集果實！');
+  } else if (offer.kind === 'animal') {
+    state.animals.push({
+      uid: `${activeLang}_${offer.animalId}_${Date.now()}`,
+      animalId: offer.animalId,
+      fedToday: false,
+      pettedToday: false,
+      giftReady: false,
+      word: pickWordForFarm(activeLang, state.difficulty, used),
+    });
+    unlockAlmanac(offer.animalId);
+    showToast(`🐾 歡迎新朋友加入牧場！`);
+  } else if (offer.kind === 'golden') {
+    state.upgrades.goldenLv += 1;
+    state.upgrades.bonusLv += 1;
+    showToast('✨ 農田變得更閃耀肥沃了！');
+  }
+}
+
+function sleepAndAdvanceDay() {
+  soundFX.playSleep();
+  state.day += 1;
+  state.phase = 'day';
+  state.energy = state.maxEnergy;
+  state.todayGold = 0;
+  state.todayWords = 0;
+
+  if (state.day >= 3 && !state.forageUnlocked) {
+    state.forageUnlocked = true;
+  }
+
+  const used = new Set();
+  // Advance watered crops
+  state.plots.forEach((plot) => {
+    if (plot.kind === 'crop') {
+      if (plot.wateredToday && plot.stage < 3) {
+        plot.stage += 1;
       }
-      typingSession.close();
-      onDone();
-      if (autoNextCheckbox.checked) {
-        setTimeout(() => {
-          if (currentFarmId && !typingSession.active) {
-            triggerNextCozyTask();
-          }
-        }, 320);
-      }
-    },
+      plot.wateredToday = false;
+    }
+    plot.word = pickWordForFarm(activeLang, state.difficulty, used);
   });
+
+  // Refresh forage spots
+  state.forageSpots.forEach((spot, idx) => {
+    spot.harvestedToday = false;
+    spot.itemId = FORAGE_ITEMS[(idx + state.day) % FORAGE_ITEMS.length].id;
+    spot.word = pickWordForFarm(activeLang, state.difficulty, used);
+  });
+
+  // Refresh animals
+  state.animals.forEach((animal) => {
+    if (animal.fedToday || animal.pettedToday) {
+      animal.giftReady = true;
+    }
+    animal.fedToday = false;
+    animal.pettedToday = false;
+    animal.word = pickWordForFarm(activeLang, state.difficulty, used);
+  });
+
+  world.snapAvatarTo(0.24, 0.42);
+  saveFarmState(activeLang, state);
+  syncHUD();
+  showToast(activeLang === 'zh' ? `☀️ 早安！第 ${state.day} 天開始了！` : `☀️ Good morning! Day ${state.day} begins!`);
 }
 
-function triggerNextCozyTask() {
-  if (!state || !currentFarmId) return;
-  // Priority: 1. Ripe crop, 2. Ready animal gift, 3. Forage spot, 4. Growing crop, 5. Hungry/unpetted animal, 6. Empty plot
-  const ripeIdx = state.plots.findIndex((p) => p.unlocked && p.cropId && p.stage >= 3);
-  if (ripeIdx !== -1) {
-    handleCropPlot(ripeIdx, plotsGrid.children[ripeIdx]);
-    return;
-  }
-  const giftAnimalIdx = state.animals.findIndex((a) => a.productReady);
-  if (giftAnimalIdx !== -1) {
-    handleAnimalClick(giftAnimalIdx, pastureMeadow.children[giftAnimalIdx]);
-    return;
-  }
-  const forageSpot = state.forageSpots.find((f) => f.itemId);
-  if (forageSpot) {
-    handleForageClick(forageSpot.slot, forageRow.children[forageSpot.slot]);
-    return;
-  }
-  const growIdx = state.plots.findIndex((p) => p.unlocked && p.cropId && p.stage < 3);
-  if (growIdx !== -1) {
-    handleCropPlot(growIdx, plotsGrid.children[growIdx]);
-    return;
-  }
-  const careAnimalIdx = state.animals.findIndex((a) => !a.productReady);
-  if (careAnimalIdx !== -1) {
-    handleAnimalClick(careAnimalIdx, pastureMeadow.children[careAnimalIdx]);
-    return;
-  }
-  const emptyIdx = state.plots.findIndex((p) => p.unlocked && !p.cropId);
-  if (emptyIdx !== -1) {
-    handlePlantPlot(emptyIdx, plotsGrid.children[emptyIdx]);
-    return;
-  }
-  showToast('農莊都打理得閃閃發光囉！');
-}
-
-// ================= REWARDS, ALMANAC & VISUAL FX =================
-function grantRewards(coins, exp, toastText, anchorEl, confetti = false) {
-  state.coins += coins;
-  state.exp += exp;
-
-  let leveledUp = false;
-  while (state.exp >= expForNextLevel(state.level)) {
-    state.exp -= expForNextLevel(state.level);
-    state.level += 1;
-    leveledUp = true;
-  }
-
-  saveFarmState(currentFarmId, state);
-  renderAll();
-  spawnFX(toastText, anchorEl, confetti || leveledUp);
-
-  if (leveledUp) {
-    soundFX.playLevelUp();
-    cozyTipBanner.textContent = `🎉 恭喜升到 Lv.${state.level}！去種子袋或牧場看看新解鎖的夥伴吧！`;
-  }
-}
-
-function unlockAlmanac(itemId) {
-  if (!state.almanac.includes(itemId)) {
-    state.almanac.push(itemId);
-  }
-}
-
+// ================= ALMANAC, STATS, SETTINGS & CERTIFICATE =================
 function openAlmanacModal() {
-  if (!state || !currentFarmId) return;
-  const allEntries = [
-    ...CROPS[currentFarmId].map((c) => ({ id: c.id, name: c.name, kind: '作物', svg: getCropStageSVG(c.id, 3) })),
-    ...ANIMALS[currentFarmId].map((a) => ({ id: a.id, name: a.name, kind: '動物', svg: getAnimalSVG(a.id) })),
-    ...FORAGE_POOL[currentFarmId].map((f) => ({ id: f.id, name: f.name, kind: '採集', svg: getForageSVG(f.id) })),
-  ];
+  if (!state) return;
+  state.unreadAlmanac = 0;
+  saveFarmState(activeLang, state);
+  syncHUD();
+  renderAlmanacGrid();
+  almanacModal.classList.remove('hidden');
+}
 
-  const unlockedCount = allEntries.filter((e) => state.almanac.includes(e.id)).length;
-  document.getElementById('almanac-summary').textContent =
-    `${FARM_META[currentFarmId].name} 已收集 ${unlockedCount} / ${allEntries.length} 種摺紙作品 ・ 累計完成 ${state.wordsCompleted} 次打字（最高連擊 ${state.bestStreak}）`;
-
+function renderAlmanacGrid() {
   const grid = document.getElementById('almanac-grid');
-  grid.innerHTML = allEntries
-    .map((entry) => {
-      const unlocked = state.almanac.includes(entry.id);
+  const sub = document.getElementById('almanac-sub');
+  const isZh = activeLang === 'zh';
+
+  if (almanacTab === 'crops') {
+    const entries = [];
+    CROPS.forEach((crop) => {
+      RARITIES.forEach((rar) => {
+        const id = getCropAlmanacId(crop.id, rar.id);
+        entries.push({
+          id,
+          name: `${rar.badge}${rar.id === 'normal' ? '' : rar.label + ' '}${isZh ? crop.name : crop.nameEn}`,
+          tag: `${rar.label}作物`,
+          rarity: rar.id,
+          svg: getCropAlmanacSVG(crop, rar.id),
+        });
+      });
+    });
+    FORAGE_ITEMS.forEach((item) => {
+      entries.push({
+        id: `forage_${item.id}`,
+        name: isZh ? item.name : item.nameEn,
+        tag: '森林採集',
+        rarity: 'normal',
+        svg: getForageAlmanacSVG(item),
+      });
+    });
+
+    const found = entries.filter((e) => state.almanac.includes(e.id)).length;
+    sub.textContent = `已收集 ${found} / ${entries.length} 種農作物與採集寶物`;
+    grid.innerHTML = entries.map((e) => {
+      const unlocked = state.almanac.includes(e.id);
       return `
-        <div class="almanac-entry ${unlocked ? '' : 'locked'}">
-          <div class="almanac-art">${entry.svg}</div>
-          <span class="almanac-name">${unlocked ? entry.name : '？？？'}</span>
-          <span class="almanac-kind">${entry.kind}</span>
+        <div class="almanac-card rarity-${e.rarity} ${unlocked ? '' : 'locked'}">
+          <div class="almanac-svg">${e.svg}</div>
+          <span class="almanac-name">${unlocked ? e.name : '？？？'}</span>
+          <span class="almanac-tag">${e.tag}</span>
         </div>
       `;
-    })
-    .join('');
-
-  document.getElementById('almanac-modal').classList.remove('hidden');
-}
-
-function openModal(modalId, showResetZone) {
-  const resetZone = document.getElementById('reset-farm-zone');
-  if (resetZone) {
-    resetZone.classList.toggle('hidden', !showResetZone);
+    }).join('');
+  } else {
+    const found = ANIMALS.filter((a) => state.almanac.includes(a.id)).length;
+    sub.textContent = `已收集 ${found} / ${ANIMALS.length} 種摺紙動物夥伴`;
+    grid.innerHTML = ANIMALS.map((a) => {
+      const unlocked = state.almanac.includes(a.id);
+      return `
+        <div class="almanac-card ${unlocked ? '' : 'locked'}">
+          <div class="almanac-svg">${getAnimalAlmanacSVG(a)}</div>
+          <span class="almanac-name">${unlocked ? (isZh ? a.name : a.nameEn) : '？？？'}</span>
+          <span class="almanac-tag">${unlocked ? a.product : '牧場動物'}</span>
+        </div>
+      `;
+    }).join('');
   }
-  document.getElementById(modalId).classList.remove('hidden');
 }
 
-function updateHintButton() {
-  toggleHintBtn.textContent = state.showHints ? '⌨️ 提示：開' : '⌨️ 提示：關';
+function openStatsModal() {
+  if (!state) return;
+  const s = state.stats;
+  const mins = Math.floor(s.practiceSeconds / 60);
+  const secs = s.practiceSeconds % 60;
+  const wpm = s.practiceSeconds > 5 ? Math.round((s.charsCount / s.practiceSeconds) * 60) : 0;
+  const acc = s.attemptsCount > 0 ? Math.min(100, Math.round((s.wordsCount / s.attemptsCount) * 100)) : 100;
+
+  document.getElementById('stats-summary-grid').innerHTML = `
+    <div class="summary-stat-item">
+      <span class="summary-stat-val">${mins}分 ${secs}秒</span>
+      <span class="summary-stat-lbl">⏱️ 練習時間</span>
+    </div>
+    <div class="summary-stat-item">
+      <span class="summary-stat-val">${s.wordsCount} 詞 (${s.charsCount} 字)</span>
+      <span class="summary-stat-lbl">📝 完成詞數</span>
+    </div>
+    <div class="summary-stat-item">
+      <span class="summary-stat-val">${wpm} 字/分・${acc}%</span>
+      <span class="summary-stat-lbl">⚡ 速度 / 正確率</span>
+    </div>
+  `;
+
+  document.getElementById('stats-progress-grid').innerHTML = `
+    <div class="summary-stat-item">
+      <span class="summary-stat-val">第 ${state.day} 天</span>
+      <span class="summary-stat-lbl">☀️ 農場天數</span>
+    </div>
+    <div class="summary-stat-item">
+      <span class="summary-stat-val">${state.almanac.length} / ${getTotalAlmanacCount()}</span>
+      <span class="summary-stat-lbl">📖 圖鑑總收集</span>
+    </div>
+  `;
+
+  const slowEntries = Object.entries(s.wordTimings)
+    .map(([word, info]) => ({ word, avgSec: (info.totalMs / info.count / 1000).toFixed(1), zhuyin: info.zhuyin }))
+    .sort((a, b) => Number(b.avgSec) - Number(a.avgSec))
+    .slice(0, 8);
+
+  const slowList = document.getElementById('slow-words-list');
+  slowList.innerHTML = slowEntries.length === 0
+    ? '<span class="slow-word-chip">還沒有足夠紀錄，多打幾個字看看吧！</span>'
+    : slowEntries.map((item) => `
+      <span class="slow-word-chip">${item.word} ${item.zhuyin ? `(${item.zhuyin})` : ''} ・ ${item.avgSec}秒</span>
+    `).join('');
+
+  statsModal.classList.remove('hidden');
 }
 
-function updateSoundIcon() {
-  soundBtn.textContent = soundFX.muted ? '🔇' : '🔊';
-}
+function openSettingsModal() {
+  if (!state) return;
+  const zhSaved = loadFarmState('zh');
+  const enSaved = loadFarmState('en');
 
-function showToast(text, anchorEl) {
-  spawnFX(text, anchorEl, false);
-}
+  const slotsEl = document.getElementById('settings-farm-slots');
+  slotsEl.innerHTML = `
+    <button type="button" class="lang-choice-btn ${activeLang === 'zh' ? 'active' : ''}" id="switch-to-zh">
+      <span class="lang-title">${activeLang === 'zh' ? '★ ' : ''}🌾 中文農場</span>
+      <span class="lang-meta">第 ${zhSaved.day} 天・${zhSaved.gold} 🪙・圖鑑 ${zhSaved.almanac.length}/${getTotalAlmanacCount()}</span>
+    </button>
+    <button type="button" class="lang-choice-btn ${activeLang === 'en' ? 'active' : ''}" id="switch-to-en">
+      <span class="lang-title">${activeLang === 'en' ? '★ ' : ''}🌻 English Farm</span>
+      <span class="lang-meta">Day ${enSaved.day}・${enSaved.gold} 🪙・${enSaved.almanac.length}/${getTotalAlmanacCount()}</span>
+    </button>
+  `;
 
-function spawnFX(text, anchorEl, confetti = false) {
-  let x = window.innerWidth / 2;
-  let y = window.innerHeight / 2;
-  if (anchorEl && anchorEl.getBoundingClientRect) {
-    const rect = anchorEl.getBoundingClientRect();
-    x = rect.left + rect.width / 2;
-    y = rect.top + 12;
-  }
-
-  const toast = document.createElement('div');
-  toast.className = 'fx-toast';
-  toast.textContent = text;
-  toast.style.left = `${x}px`;
-  toast.style.top = `${y}px`;
-  floatingFxLayer.appendChild(toast);
-  setTimeout(() => toast.remove(), 1300);
-
-  if (confetti) {
-    const colors = ['#ff8fa3', '#ffd166', '#80ed99', '#7cc6fe', '#f4a261'];
-    for (let i = 0; i < 12; i++) {
-      const piece = document.createElement('div');
-      piece.className = 'fx-confetti';
-      piece.style.left = `${x}px`;
-      piece.style.top = `${y}px`;
-      piece.style.background = colors[i % colors.length];
-      const angle = (Math.PI * 2 * i) / 12;
-      const dist = 48 + Math.random() * 55;
-      piece.style.setProperty('--dx', `${Math.cos(angle) * dist}px`);
-      piece.style.setProperty('--dy', `${Math.sin(angle) * dist - 20}px`);
-      floatingFxLayer.appendChild(piece);
-      setTimeout(() => piece.remove(), 1050);
+  document.getElementById('switch-to-zh').addEventListener('click', () => {
+    if (activeLang !== 'zh') {
+      settingsModal.classList.add('hidden');
+      startFarm('zh');
     }
-  }
+  });
+  document.getElementById('switch-to-en').addEventListener('click', () => {
+    if (activeLang !== 'en') {
+      settingsModal.classList.add('hidden');
+      startFarm('en');
+    }
+  });
+
+  // Avatar grid
+  const avGrid = document.getElementById('settings-avatar-grid');
+  avGrid.innerHTML = AVATARS.map((av) => `
+    <button type="button" class="avatar-card ${av.id === state.avatarId ? 'active' : ''}" data-sav="${av.id}">
+      <div class="avatar-preview">${getAvatarSVG(av)}</div>
+      <span class="avatar-name">${av.name}</span>
+    </button>
+  `).join('');
+  avGrid.querySelectorAll('.avatar-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      state.avatarId = card.dataset.sav;
+      saveFarmState(activeLang, state);
+      avGrid.querySelectorAll('.avatar-card').forEach((c) => c.classList.remove('active'));
+      card.classList.add('active');
+    });
+  });
+
+  document.getElementById('settings-difficulty').value = String(state.difficulty);
+  updateSettingsToggleButtons();
+  settingsModal.classList.remove('hidden');
+}
+
+function updateSettingsToggleButtons() {
+  document.getElementById('toggle-sfx-btn').textContent = `🔊 遊戲音效：${soundFX.sfxEnabled ? '開' : '關'}`;
+  document.getElementById('toggle-key-sfx-btn').textContent = `⌨️ 打字按鍵聲：${soundFX.keySfxEnabled ? '開' : '關'}`;
+  document.getElementById('toggle-zhuyin-btn').textContent = `ㄅ 注音提示：${state?.showZhuyin ? '開' : '關'}`;
+}
+
+function renderCertificate() {
+  const certCanvas = document.getElementById('cert-canvas');
+  const ctx = certCanvas.getContext('2d');
+  const cls = document.getElementById('cert-class').value.trim() || '快樂打字班';
+  const name = document.getElementById('cert-name').value.trim() || '小小摺紙農夫';
+  const farmLabel = activeLang === 'zh' ? '中文農場（和風彩紙）' : 'English Farm';
+
+  ctx.fillStyle = '#fffdf7';
+  ctx.fillRect(0, 0, 760, 500);
+  ctx.strokeStyle = '#e0bd68';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(20, 20, 720, 460);
+  ctx.strokeStyle = '#d8c39e';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(34, 34, 692, 432);
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#e07a5f';
+  ctx.font = '900 34px "Nunito", "Noto Sans TC", sans-serif';
+  ctx.fillText('🏅 摺紙打字農場・學習獎狀', 380, 105);
+
+  ctx.fillStyle = '#3c3228';
+  ctx.font = '800 22px "Nunito", "Noto Sans TC", sans-serif';
+  ctx.fillText(`${cls}   ${name} 同學`, 380, 175);
+
+  ctx.fillStyle = '#5c4d3c';
+  ctx.font = '700 18px "Nunito", "Noto Sans TC", sans-serif';
+  ctx.fillText(`認真耕耘「${farmLabel}」，已度過第 ${state.day} 天！`, 380, 235);
+  ctx.fillText(`累計完成 ${state.stats.wordsCount} 個詞彙（${state.stats.charsCount} 字）`, 380, 275);
+  ctx.fillText(`收集圖鑑 ${state.almanac.length} / ${getTotalAlmanacCount()} 項・擁有 ${state.gold} 紙金幣`, 380, 315);
+
+  ctx.fillStyle = '#64a86b';
+  ctx.font = '900 24px "Nunito", "Noto Sans TC", sans-serif';
+  ctx.fillText('✨ 表現超級棒，繼續加油！ ✨', 380, 385);
+
+  ctx.fillStyle = '#8b7a65';
+  ctx.font = '700 14px "Nunito", "Noto Sans TC", sans-serif';
+  ctx.fillText(new Date().toLocaleDateString('zh-TW'), 380, 435);
+
+  certCanvas.classList.remove('hidden');
+  document.getElementById('cert-actions').classList.remove('hidden');
+}
+
+function downloadCertificate() {
+  const certCanvas = document.getElementById('cert-canvas');
+  const link = document.createElement('a');
+  link.download = `origami-typing-farm-certificate-${activeLang}.png`;
+  link.href = certCanvas.toDataURL('image/png');
+  link.click();
+}
+
+function shakeInput() {
+  typingForm.classList.remove('shake');
+  void typingForm.offsetWidth;
+  typingForm.classList.add('shake');
+}
+
+function showToast(msg) {
+  stageToast.textContent = msg;
+  stageToast.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    stageToast.classList.add('hidden');
+  }, 2600);
 }
 
 init();

@@ -9,267 +9,200 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&family=Nunito:wght@600;800;900&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles/origami.css" />
 </head>
-<body class="theme-gate">
-  <!-- Subtle paper grain texture overlay -->
-  <svg class="svg-defs" aria-hidden="true">
-    <filter id="paper-grain">
-      <feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="3" stitchTiles="stitch" />
-      <feColorMatrix type="saturate" values="0" />
-      <feComponentTransfer>
-        <feFuncA type="linear" slope="0.035" />
-      </feComponentTransfer>
-    </filter>
-  </svg>
-  <div class="paper-texture-overlay" aria-hidden="true"></div>
+<body>
+  <div id="stage-wrap" class="stage-wrap">
+    <!-- Full-Viewport Origami World Canvas -->
+    <canvas id="farm-canvas" aria-label="摺紙打字農場遊戲畫面"></canvas>
 
-  <!-- ================= TITLE / FARM GATE SCREEN ================= -->
-  <main id="gate-screen" class="gate-screen">
-    <div class="gate-container">
-      <header class="gate-header origami-card">
-        <div class="gate-badge">✂️ 慢活紙藝・快樂學打字</div>
-        <h1 class="gate-title">摺紙打字農場</h1>
-        <p class="gate-subtitle">Origami Typing Farm — 選擇一座農場開始今天的田園時光！<br />兩座農場擁有<strong>獨立的進度與收藏</strong>，中英打字都能一起練功喔 ✨</p>
-      </header>
-
-      <section class="farm-choice-grid" aria-label="選擇農場">
-        <!-- Chinese Farm Card -->
-        <article class="farm-gate-card farm-gate-zh origami-card" data-farm="zh">
-          <div class="gate-card-ribbon">繁體中文・注音友善</div>
-          <div class="gate-card-art" id="gate-art-zh"></div>
-          <h2 class="gate-card-title">和風彩紙農莊</h2>
-          <p class="gate-card-desc">練習國字與生活詞彙，種出草莓、茶樹與櫻花，照顧紙仙鶴與小動物們。</p>
-          <div class="gate-progress-box" id="gate-stats-zh"></div>
-          <button type="button" class="origami-btn btn-primary btn-zh" id="enter-zh-btn">
-            🌾 進入中文農場
-          </button>
-        </article>
-
-        <!-- English Farm Card -->
-        <article class="farm-gate-card farm-gate-en origami-card" data-farm="en">
-          <div class="gate-card-ribbon">English・鍵盤指法導引</div>
-          <div class="gate-card-art" id="gate-art-en"></div>
-          <h2 class="gate-card-title">Sunny Paper Meadow</h2>
-          <p class="gate-card-desc">Practice English letters &amp; cozy words, grow golden wheat and pumpkins, and raise origami friends.</p>
-          <div class="gate-progress-box" id="gate-stats-en"></div>
-          <button type="button" class="origami-btn btn-primary btn-en" id="enter-en-btn">
-            🌻 Enter English Farm
-          </button>
-        </article>
-      </section>
-
-      <footer class="gate-footer">
-        <span>💾 進度自動儲存在這台裝置中（兩座農場分開計算）</span>
-        <button type="button" class="origami-btn btn-ghost btn-sm" id="gate-help-btn">❓ 玩法說明</button>
-      </footer>
-    </div>
-  </main>
-
-  <!-- ================= MAIN GAME SCREEN ================= -->
-  <div id="game-screen" class="game-screen hidden">
-    <!-- Top HUD -->
-    <header class="hud-bar origami-card">
-      <div class="hud-left">
-        <button type="button" class="origami-btn btn-sm btn-switch" id="back-gate-btn" title="回到大門切換另一座農場">
-          🏡 切換農場
+    <!-- Top Floating HUD -->
+    <header class="hud-top hidden" id="hud-top">
+      <div class="hud-group hud-left">
+        <button type="button" class="hud-pill hud-farm-switch" id="hud-farm-btn" title="點擊切換中文／英文農場">
+          <span id="hud-farm-badge">🌾 中文農場</span>
         </button>
-        <div class="farm-identity">
-          <span class="farm-name-label" id="hud-farm-name">和風彩紙農莊</span>
-          <span class="farm-mode-pill" id="hud-mode-pill">中文打字</span>
+        <div class="hud-pill hud-day-pill" id="hud-day-pill">
+          <span id="hud-day-icon">☀️</span>
+          <span id="hud-day-text">第 1 天</span>
+        </div>
+        <div class="hud-pill hud-energy-pill" title="剩餘體力（輸入回家休息可恢復）">
+          <span class="energy-bolt">⚡</span>
+          <div class="energy-pips" id="hud-energy-pips"></div>
+          <span class="energy-num" id="hud-energy-num">6/6</span>
+        </div>
+        <div class="hud-pill hud-gold-pill" title="紙金幣">
+          <span class="gold-hex">🪙</span>
+          <span id="hud-gold">15</span>
         </div>
       </div>
 
-      <div class="hud-center">
-        <div class="hud-stat-pill level-pill" title="農場等級與經驗值">
-          <span class="stat-icon">⭐</span>
-          <span id="hud-level">Lv.1</span>
-          <div class="exp-bar-wrap">
-            <div class="exp-bar-fill" id="hud-exp-bar" style="width: 0%"></div>
-          </div>
-        </div>
-        <div class="hud-stat-pill coin-pill" title="紙金幣">
-          <span class="stat-icon">🪙</span>
-          <span id="hud-coins">50</span>
-        </div>
-        <div class="hud-stat-pill streak-pill" title="連續打字成功次數">
-          <span class="stat-icon">✨</span>
-          <span id="hud-streak">連擊 0</span>
-        </div>
-      </div>
-
-      <div class="hud-right">
-        <select id="difficulty-select" class="origami-select" title="選擇題庫難度">
-          <option value="1">🌱 萌芽級（簡單）</option>
-          <option value="2">🌿 成長級（適中）</option>
-          <option value="3">🌻 豐收級（挑戰）</option>
-        </select>
-        <button type="button" class="origami-btn btn-sm btn-ghost" id="toggle-hint-btn" title="切換注音/鍵盤提示">
-          ⌨️ 提示：開
+      <div class="hud-group hud-right">
+        <button type="button" class="hud-btn" id="btn-almanac">
+          <span>📖 圖鑑</span>
+          <span class="hud-counter" id="hud-almanac-count">0/24</span>
+          <span class="unread-dot hidden" id="almanac-badge">0</span>
         </button>
-        <button type="button" class="origami-btn btn-sm btn-ghost" id="almanac-btn" title="查看摺紙圖鑑">
-          📖 圖鑑
+        <button type="button" class="hud-btn" id="btn-stats" title="打字學習紀錄">
+          <span>📊 統計</span>
         </button>
-        <button type="button" class="origami-btn btn-sm btn-ghost" id="sound-btn" title="音效開關">
-          🔊
-        </button>
-        <button type="button" class="origami-btn btn-sm btn-ghost" id="help-btn" title="玩法與設定">
-          ❓
+        <button type="button" class="hud-btn" id="btn-settings" title="設定與切換">
+          <span>⚙️ 設定</span>
         </button>
       </div>
     </header>
 
-    <!-- Cozy Main World -->
-    <main class="farm-world">
-      <!-- Sky Backdrop + Paper Clouds + Decorations -->
-      <div class="sky-strip">
-        <div class="paper-sun" id="paper-sun"></div>
-        <div class="paper-cloud cloud-1"></div>
-        <div class="paper-cloud cloud-2"></div>
-        <div class="deco-slot" id="deco-layer"></div>
-        <div class="cozy-tip-banner" id="cozy-tip-banner">
-          💡 點選田地種植、點擊閃亮野果採集，或點選小動物餵食互動！
-        </div>
+    <!-- Floating Toast Banner -->
+    <div id="stage-toast" class="stage-toast hidden" role="status"></div>
+
+    <!-- Bottom Typing Bar -->
+    <footer class="typing-dock hidden" id="typing-dock">
+      <div class="typing-helper-row" id="typing-helper-row">
+        💡 看準農田、動物或房子下方的字詞，輸入後按 <kbd>Enter</kbd> 就能讓主角走過去工作！
       </div>
-
-      <!-- Interactive Farm Board -->
-      <div class="farm-board">
-        <!-- Left: 3x3 Soil Plots -->
-        <section class="farm-zone plots-zone origami-card" aria-label="摺紙農田">
-          <div class="zone-header">
-            <h2 class="zone-title">🌱 摺紙農田</h2>
-            <span class="zone-subtitle" id="plots-subtitle">點選空地播種，或點選作物澆水收成</span>
-          </div>
-          <div class="plots-grid" id="plots-grid"></div>
-        </section>
-
-        <!-- Right: Pasture & Forage -->
-        <div class="right-column">
-          <!-- Animals Pasture -->
-          <section class="farm-zone pasture-zone origami-card" aria-label="摺紙牧場">
-            <div class="zone-header">
-              <h2 class="zone-title">🐾 紙藝牧場</h2>
-              <span class="zone-subtitle" id="pasture-subtitle">點選小動物餵食、摸摸或收成禮物</span>
-            </div>
-            <div class="pasture-meadow" id="pasture-meadow"></div>
-          </section>
-
-          <!-- Wild Forage Spots -->
-          <section class="farm-zone forage-zone origami-card" aria-label="自然採集區">
-            <div class="zone-header">
-              <h2 class="zone-title">🧺 森林採集小徑</h2>
-              <span class="zone-subtitle">不定時飄來野生摺紙寶物</span>
-            </div>
-            <div class="forage-row" id="forage-row"></div>
-          </section>
-        </div>
-      </div>
-    </main>
-
-    <!-- Bottom Paper Dock -->
-    <footer class="bottom-dock origami-card">
-      <div class="dock-tabs">
-        <button type="button" class="dock-tab active" data-tab="seeds">🌱 種子袋</button>
-        <button type="button" class="dock-tab" data-tab="animals">🐾 領養動物</button>
-        <button type="button" class="dock-tab" data-tab="decos">🎏 農場佈置</button>
-        <button type="button" class="origami-btn btn-accent btn-quick" id="quick-task-btn" title="自動挑選下一個可以做的田園任務">
-          ✨ 自動找任務
-        </button>
-      </div>
-      <div class="dock-items" id="dock-items"></div>
-    </footer>
-  </div>
-
-  <!-- ================= TYPING TASK OVERLAY ================= -->
-  <div id="typing-overlay" class="typing-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="typing-action-title">
-    <div class="typing-card origami-card">
-      <button type="button" class="close-x-btn" id="typing-close-btn" aria-label="取消這次動作">✕</button>
-      <div class="typing-card-top">
-        <div class="typing-art" id="typing-art"></div>
-        <div class="typing-meta">
-          <span class="typing-badge" id="typing-badge">🌱 種植作物</span>
-          <h3 class="typing-action-title" id="typing-action-title">種下 黃金小麥</h3>
-          <p class="typing-reward-preview" id="typing-reward-preview">完成後：作物萌芽 +5 EXP</p>
-        </div>
-      </div>
-
-      <div class="typing-prompt-box">
-        <div class="typing-hint-top" id="typing-hint-top"></div>
-        <div class="typing-target-display" id="typing-target-display"></div>
-      </div>
-
-      <div class="typing-input-wrap" id="typing-input-wrap">
+      <form id="typing-form" class="typing-form" autocomplete="off">
+        <label class="zhuyin-toggle" id="zhuyin-toggle-wrap" title="顯示或隱藏上方注音提示">
+          <input type="checkbox" id="zhuyin-checkbox" checked />
+          <span class="toggle-track"><span class="toggle-thumb"></span></span>
+          <span class="toggle-text">注音</span>
+        </label>
         <input
           type="text"
           id="typing-input"
           class="typing-input"
+          placeholder="中文"
           autocomplete="off"
           autocorrect="off"
           autocapitalize="off"
           spellcheck="false"
-          placeholder="請在這裡打字..."
         />
-        <div class="typing-status-msg" id="typing-status-msg">準備好了嗎？照著上面的字慢慢打就好囉！</div>
+        <button type="submit" class="submit-key-btn" id="typing-submit-btn">送出 ⏎</button>
+      </form>
+    </footer>
+  </div>
+
+  <!-- ================= SETUP MODAL (LANGUAGE & AVATAR) ================= -->
+  <div id="setup-modal" class="modal-backdrop">
+    <div class="modal-card origami-panel setup-card">
+      <div class="setup-badge">✂️ 慢活紙藝・全鍵盤打字農莊</div>
+      <h1 class="setup-title">摺紙打字農場</h1>
+      <p class="setup-sub">選擇你要進入的農場語言與主角造型！中文版與英文版擁有<strong>完全獨立的存檔進度</strong>。</p>
+
+      <div class="setup-section">
+        <div class="setup-label">1. 選擇農場（進度獨立分開）</div>
+        <div class="lang-choice-row">
+          <button type="button" class="lang-choice-btn active" data-lang="zh" id="setup-lang-zh">
+            <span class="lang-title">🌾 中文農場</span>
+            <span class="lang-meta" id="setup-meta-zh">第 1 天・15 🪙</span>
+          </button>
+          <button type="button" class="lang-choice-btn" data-lang="en" id="setup-lang-en">
+            <span class="lang-title">🌻 English Farm</span>
+            <span class="lang-meta" id="setup-meta-en">Day 1・15 🪙</span>
+          </button>
+        </div>
       </div>
 
-      <!-- Optional Origami Keyboard Helper (shown in English mode when hints ON) -->
-      <div id="origami-keyboard" class="origami-keyboard hidden" aria-hidden="true"></div>
-
-      <div class="typing-card-footer">
-        <label class="auto-next-label">
-          <input type="checkbox" id="auto-next-checkbox" />
-          <span>完成後自動繼續下一個任務</span>
-        </label>
-        <button type="button" class="origami-btn btn-ghost btn-sm" id="typing-skip-word-btn">🔄 換一個詞</button>
+      <div class="setup-section">
+        <div class="setup-label">2. 選擇你的摺紙主角</div>
+        <div class="avatar-grid" id="setup-avatar-grid"></div>
       </div>
+
+      <button type="button" class="origami-action-btn start-btn" id="setup-start-btn">
+        開始今天的農場生活 ⏎
+      </button>
+    </div>
+  </div>
+
+  <!-- ================= DAY SUMMARY MODAL ================= -->
+  <div id="day-summary-modal" class="modal-backdrop hidden">
+    <div class="modal-card origami-panel summary-card">
+      <h2 class="modal-title" id="summary-title">🌅 第 1 天・辛苦了！</h2>
+      <p class="summary-desc">太陽公公準備下山囉，來看看今天的收穫，接著進屋逛逛傍晚市集吧！</p>
+      <div class="summary-stats-box" id="summary-stats-box"></div>
+      <button type="button" class="origami-action-btn" id="enter-evening-btn">
+        🏠 進屋逛傍晚市集
+      </button>
     </div>
   </div>
 
   <!-- ================= ALMANAC MODAL ================= -->
-  <div id="almanac-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="almanac-title">
-    <div class="modal-card origami-card">
-      <button type="button" class="close-x-btn" data-close-modal="almanac-modal">✕</button>
-      <h2 id="almanac-title" class="modal-title">📖 摺紙收集圖鑑</h2>
-      <p class="modal-subtitle" id="almanac-summary"></p>
-      <div id="almanac-grid" class="almanac-grid"></div>
+  <div id="almanac-modal" class="modal-backdrop hidden">
+    <div class="modal-card origami-panel wide-modal">
+      <button type="button" class="modal-close-x" data-close="almanac-modal">✕</button>
+      <h2 class="modal-title">📖 農場摺紙圖鑑</h2>
+      <div class="modal-tabs">
+        <button type="button" class="modal-tab active" data-almanac-tab="crops">🌿 農作物與採集</button>
+        <button type="button" class="modal-tab" data-almanac-tab="animals">🐾 摺紙動物</button>
+      </div>
+      <p class="modal-sub" id="almanac-sub"></p>
+      <div class="almanac-grid" id="almanac-grid"></div>
     </div>
   </div>
 
-  <!-- ================= HELP / SETTINGS MODAL ================= -->
-  <div id="help-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="help-title">
-    <div class="modal-card origami-card">
-      <button type="button" class="close-x-btn" data-close-modal="help-modal">✕</button>
-      <h2 id="help-title" class="modal-title">✂️ 摺紙打字農場・玩法指南</h2>
-      <div class="help-content">
-        <div class="help-block">
-          <h3>🌾 兩座獨立農場，雙倍樂趣</h3>
-          <p><strong>和風彩紙農莊（中文）</strong>與 <strong>Sunny Paper Meadow（英文）</strong>的紙金幣、田地、動物和圖鑑完全分開計算！每天兩邊都照顧一下，讓兩座農場一起熱鬧起來吧。</p>
+  <!-- ================= STATS MODAL ================= -->
+  <div id="stats-modal" class="modal-backdrop hidden">
+    <div class="modal-card origami-panel wide-modal">
+      <button type="button" class="modal-close-x" data-close="stats-modal">✕</button>
+      <h2 class="modal-title">📊 學習統計紀錄</h2>
+      <div class="stats-cards-grid" id="stats-summary-grid"></div>
+      <h3 class="section-heading">🌾 農場與全收集進度</h3>
+      <div class="stats-progress-grid" id="stats-progress-grid"></div>
+      <h3 class="section-heading">📝 需加強字詞（花費時間較長）</h3>
+      <div class="slow-words-list" id="slow-words-list"></div>
+    </div>
+  </div>
+
+  <!-- ================= SETTINGS MODAL ================= -->
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div class="modal-card origami-panel wide-modal">
+      <button type="button" class="modal-close-x" data-close="settings-modal">✕</button>
+      <h2 class="modal-title">⚙️ 農場設定</h2>
+
+      <div class="settings-block">
+        <div class="settings-row-title">🌾 雙農場獨立存檔切換</div>
+        <div class="settings-farm-slots" id="settings-farm-slots"></div>
+      </div>
+
+      <div class="settings-block">
+        <div class="settings-row-title">🧑‍🌾 更換主角造型</div>
+        <div class="avatar-grid compact" id="settings-avatar-grid"></div>
+      </div>
+
+      <div class="settings-block">
+        <div class="settings-row-title">⌨️ 題庫難度與提示設定</div>
+        <div class="settings-controls-row">
+          <select id="settings-difficulty" class="settings-select">
+            <option value="1">🌱 萌芽級（簡單單字）</option>
+            <option value="2">🌿 成長級（常見雙字詞）</option>
+            <option value="3">🌻 豐收級（進階詞語）</option>
+          </select>
+          <button type="button" class="toggle-chip" id="toggle-sfx-btn">🔊 遊戲音效：開</button>
+          <button type="button" class="toggle-chip" id="toggle-key-sfx-btn">⌨️ 打字按鍵聲：開</button>
+          <button type="button" class="toggle-chip" id="toggle-zhuyin-btn">ㄅ 注音／提示：開</button>
         </div>
-        <div class="help-block">
-          <h3>🌱 種植・澆水・收成</h3>
-          <p>在下方<strong>種子袋</strong>選好種子後點空地（或直接點空地），打出指定字詞就能把摺紙種子折進土裡！接著點選作物澆水讓它長大，成熟發亮時打字即可收成換金幣。</p>
-        </div>
-        <div class="help-block">
-          <h3>🧺 採集與 🐾 養動物</h3>
-          <p>森林採集小徑會定期出現野生摺紙寶物；領養小動物後，記得打字餵食和摸摸牠們，牠們開心時就會送你雞蛋、羊毛或紙鶴禮物喔！</p>
-        </div>
-        <div class="help-block">
-          <h3>⌨️ 老師與家長貼心功能</h3>
-          <ul>
-            <li>無時間倒數壓力，打錯字不會扣錢，只會輕輕晃動提醒。</li>
-            <li>可在上方調整難度：<strong>萌芽級 / 成長級 / 豐收級</strong>。</li>
-            <li>可開啟或關閉<strong>注音／鍵盤指法提示</strong>。</li>
-          </ul>
-        </div>
-        <div class="help-danger-zone" id="reset-farm-zone">
-          <button type="button" class="origami-btn btn-danger btn-sm" id="reset-current-farm-btn">
-            🗑️ 重置目前這座農場的存檔
-          </button>
-        </div>
+      </div>
+
+      <div class="settings-block settings-footer-row">
+        <button type="button" class="origami-action-btn secondary" id="btn-certificate">🏅 產生學習獎狀</button>
+        <button type="button" class="origami-action-btn danger" id="btn-reset-farm">🗑️ 重新開始本農場</button>
       </div>
     </div>
   </div>
 
-  <!-- Floating Particles Container -->
-  <div id="floating-fx-layer" class="floating-fx-layer" aria-hidden="true"></div>
+  <!-- ================= CERTIFICATE MODAL ================= -->
+  <div id="cert-modal" class="modal-backdrop hidden">
+    <div class="modal-card origami-panel cert-card">
+      <button type="button" class="modal-close-x" data-close="cert-modal">✕</button>
+      <h2 class="modal-title">🏅 打字小農夫學習獎狀</h2>
+      <div class="cert-form-row">
+        <input type="text" id="cert-class" class="cert-input" placeholder="班級（例：三年甲班）" />
+        <input type="text" id="cert-name" class="cert-input" placeholder="學生姓名" />
+        <button type="button" class="origami-action-btn" id="cert-render-btn">預覽獎狀</button>
+      </div>
+      <canvas id="cert-canvas" width="760" height="500" class="cert-canvas hidden"></canvas>
+      <div class="cert-actions hidden" id="cert-actions">
+        <button type="button" class="origami-action-btn" id="cert-download-btn">⬇️ 下載獎狀圖片 (PNG)</button>
+      </div>
+    </div>
+  </div>
 
   <script type="module" src="./js/main.js"></script>
 </body>

@@ -1,13 +1,13 @@
-// Web Audio API gentle paper & marimba sound synthesizer (zero external assets)
+// Web Audio API gentle paper & marimba sound synthesizer with separate SFX & keystroke toggles
 
 class OrigamiAudio {
   constructor() {
     this.ctx = null;
-    this.muted = localStorage.getItem('origami_farm_muted') === '1';
+    this.sfxEnabled = localStorage.getItem('origami_sfx_on') !== '0';
+    this.keySfxEnabled = localStorage.getItem('origami_key_sfx_on') !== '0';
   }
 
   ensureCtx() {
-    if (this.muted) return null;
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return null;
@@ -19,16 +19,17 @@ class OrigamiAudio {
     return this.ctx;
   }
 
-  toggleMute() {
-    this.muted = !this.muted;
-    localStorage.setItem('origami_farm_muted', this.muted ? '1' : '0');
-    if (!this.muted) {
-      this.playTone(523.25, 0.08, 'sine', 0.08);
-    }
-    return this.muted;
+  setSfxEnabled(val) {
+    this.sfxEnabled = Boolean(val);
+    localStorage.setItem('origami_sfx_on', this.sfxEnabled ? '1' : '0');
   }
 
-  playTone(freq, duration = 0.12, type = 'triangle', gainVal = 0.12, delay = 0) {
+  setKeySfxEnabled(val) {
+    this.keySfxEnabled = Boolean(val);
+    localStorage.setItem('origami_key_sfx_on', this.keySfxEnabled ? '1' : '0');
+  }
+
+  playTone(freq, duration = 0.12, type = 'triangle', gainVal = 0.11, delay = 0) {
     const ctx = this.ensureCtx();
     if (!ctx) return;
 
@@ -39,7 +40,7 @@ class OrigamiAudio {
     osc.frequency.setValueAtTime(freq, now);
 
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.exponentialRampToValueAtTime(gainVal, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(gainVal, now + 0.014);
     gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
 
     osc.connect(gain);
@@ -49,30 +50,41 @@ class OrigamiAudio {
   }
 
   playKeyTap() {
-    this.playTone(620, 0.045, 'triangle', 0.05);
+    if (!this.keySfxEnabled) return;
+    this.playTone(660, 0.04, 'triangle', 0.045);
   }
 
   playSoftError() {
-    this.playTone(220, 0.11, 'sine', 0.07);
+    if (!this.sfxEnabled) return;
+    this.playTone(230, 0.11, 'sine', 0.07);
   }
 
-  playFoldSuccess() {
-    // Gentle pentatonic paper chime
-    this.playTone(523.25, 0.12, 'triangle', 0.1, 0);
-    this.playTone(659.25, 0.14, 'triangle', 0.1, 0.06);
-    this.playTone(783.99, 0.2, 'sine', 0.11, 0.12);
+  playAction() {
+    if (!this.sfxEnabled) return;
+    this.playTone(523.25, 0.1, 'triangle', 0.09, 0);
+    this.playTone(659.25, 0.14, 'triangle', 0.09, 0.055);
   }
 
   playHarvest() {
-    this.playTone(523.25, 0.1, 'triangle', 0.1, 0);
-    this.playTone(659.25, 0.1, 'triangle', 0.1, 0.06);
-    this.playTone(783.99, 0.12, 'triangle', 0.1, 0.12);
-    this.playTone(1046.5, 0.25, 'sine', 0.12, 0.18);
+    if (!this.sfxEnabled) return;
+    this.playTone(523.25, 0.09, 'triangle', 0.1, 0);
+    this.playTone(659.25, 0.09, 'triangle', 0.1, 0.06);
+    this.playTone(783.99, 0.11, 'triangle', 0.1, 0.12);
+    this.playTone(1046.5, 0.22, 'sine', 0.11, 0.18);
   }
 
-  playLevelUp() {
-    const notes = [523.25, 587.33, 659.25, 783.99, 1046.5];
-    notes.forEach((n, i) => this.playTone(n, 0.18, 'triangle', 0.11, i * 0.07));
+  playSleep() {
+    if (!this.sfxEnabled) return;
+    this.playTone(659.25, 0.16, 'sine', 0.08, 0);
+    this.playTone(523.25, 0.2, 'sine', 0.08, 0.12);
+    this.playTone(392.0, 0.3, 'sine', 0.08, 0.26);
+  }
+
+  playUpgrade() {
+    if (!this.sfxEnabled) return;
+    [523.25, 659.25, 783.99, 1046.5].forEach((n, i) => {
+      this.playTone(n, 0.15, 'triangle', 0.1, i * 0.065);
+    });
   }
 }
 

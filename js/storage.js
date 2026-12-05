@@ -1,92 +1,120 @@
 // Independent localStorage persistence for Chinese Farm ('zh') and English Farm ('en')
 
+import { pickUniqueWordZh } from './data/words_zh.js';
+import { pickUniqueWordEn } from './data/words_en.js';
+import { FORAGE_ITEMS } from './data/farm_items.js';
+
 const SAVE_KEYS = {
-  zh: 'origami_typing_farm_zh_v1',
-  en: 'origami_typing_farm_en_v1',
+  zh: 'origami_farm_v2_zh',
+  en: 'origami_farm_v2_en',
 };
 
-export function createInitialFarmState(farmId) {
-  const defaultCrop = farmId === 'zh' ? 'rice' : 'wheat';
-  const defaultForage = farmId === 'zh'
-    ? [{ slot: 0, itemId: 'clover' }, { slot: 1, itemId: null }, { slot: 2, itemId: 'berry' }]
-    : [{ slot: 0, itemId: 'clover' }, { slot: 1, itemId: null }, { slot: 2, itemId: 'berry' }];
+export function pickWordForFarm(lang, difficulty, usedSet) {
+  return lang === 'zh'
+    ? pickUniqueWordZh(difficulty, usedSet)
+    : pickUniqueWordEn(difficulty, usedSet);
+}
+
+export function createInitialFarmState(lang, avatarId = 'denim_boy') {
+  const difficulty = lang === 'zh' ? 2 : 1;
+  const used = new Set();
+
+  // 6 plots: 2 weeds, 1 rock, 3 tilled soil ready for planting
+  const initialKinds = ['weed', 'weed', 'rock', 'tilled', 'tilled', 'tilled'];
+  const plots = initialKinds.map((kind, index) => ({
+    index,
+    kind, // 'weed' | 'rock' | 'tilled' | 'crop'
+    cropId: null,
+    rarity: 'normal',
+    stage: 0, // 1=sprout, 2=bud, 3=ripe
+    wateredToday: false,
+    word: pickWordForFarm(lang, difficulty, used),
+  }));
+
+  const forageSpots = [0, 1, 2].map((slot) => ({
+    slot,
+    itemId: FORAGE_ITEMS[slot % FORAGE_ITEMS.length].id,
+    harvestedToday: false,
+    word: pickWordForFarm(lang, difficulty, used),
+  }));
+
+  const animals = [
+    {
+      uid: `${lang}_chick_starter`,
+      animalId: 'chick',
+      fedToday: false,
+      pettedToday: false,
+      giftReady: false,
+      word: pickWordForFarm(lang, difficulty, used),
+    },
+  ];
 
   return {
-    farmId,
-    coins: 35,
-    level: 1,
-    exp: 0,
-    difficulty: 1,
-    showHints: true,
-    selectedSeed: defaultCrop,
-    streak: 0,
-    bestStreak: 0,
-    wordsCompleted: 0,
-    // 9 plots: first 4 unlocked, rest locked
-    plots: Array.from({ length: 9 }, (_, i) => ({
-      index: i,
-      unlocked: i < 4,
-      cropId: i === 0 ? defaultCrop : null,
-      stage: i === 0 ? 1 : 0, // 0=seed, 1=sprout, 2=bud, 3=ripe
-      lastTickAt: Date.now(),
-    })),
-    // Animals living on the pasture
-    animals: [
-      {
-        uid: `${farmId}_starter_chick`,
-        animalId: 'chick',
-        fed: false,
-        petted: false,
-        productReady: false,
-        happiness: 1,
-      },
-    ],
-    // 3 forage spots around the border
-    forageSpots: defaultForage,
-    // Bought decorations
-    decorations: [],
-    // Discovered almanac item IDs
-    almanac: [defaultCrop, 'chick'],
-    updatedAt: Date.now(),
+    lang,
+    avatarId,
+    difficulty,
+    showZhuyin: true,
+    day: 1,
+    phase: 'day', // 'day' | 'evening'
+    energy: 6,
+    maxEnergy: 6,
+    gold: 15,
+    todayGold: 0,
+    todayWords: 0,
+    forageUnlocked: false,
+    plots,
+    forageSpots,
+    animals,
+    upgrades: {
+      energyLv: 0,
+      goldenLv: 0,
+      bonusLv: 0,
+    },
+    marketOffers: [],
+    almanac: ['chick'],
+    unreadAlmanac: 0,
+    stats: {
+      practiceSeconds: 0,
+      wordsCount: 0,
+      charsCount: 0,
+      attemptsCount: 0,
+      wordTimings: {},
+    },
   };
 }
 
-export function loadFarmState(farmId) {
-  const key = SAVE_KEYS[farmId];
-  if (!key) return createInitialFarmState(farmId);
+export function loadFarmState(lang) {
+  const key = SAVE_KEYS[lang];
+  if (!key) return createInitialFarmState(lang);
   try {
     const raw = localStorage.getItem(key);
-    if (!raw) return createInitialFarmState(farmId);
+    if (!raw) return createInitialFarmState(lang);
     const parsed = JSON.parse(raw);
-    const base = createInitialFarmState(farmId);
+    const base = createInitialFarmState(lang, parsed.avatarId || 'denim_boy');
     return {
       ...base,
       ...parsed,
-      farmId,
-      plots: Array.isArray(parsed.plots) && parsed.plots.length === 9 ? parsed.plots : base.plots,
-      animals: Array.isArray(parsed.animals) ? parsed.animals : base.animals,
-      forageSpots: Array.isArray(parsed.forageSpots) && parsed.forageSpots.length === 3 ? parsed.forageSpots : base.forageSpots,
-      decorations: Array.isArray(parsed.decorations) ? parsed.decorations : [],
-      almanac: Array.isArray(parsed.almanac) ? parsed.almanac : base.almanac,
+      lang,
+      stats: { ...base.stats, ...(parsed.stats || {}) },
+      upgrades: { ...base.upgrades, ...(parsed.upgrades || {}) },
     };
   } catch {
-    return createInitialFarmState(farmId);
+    return createInitialFarmState(lang);
   }
 }
 
-export function saveFarmState(farmId, state) {
-  const key = SAVE_KEYS[farmId];
+export function saveFarmState(lang, state) {
+  const key = SAVE_KEYS[lang];
   if (!key) return;
   try {
-    state.updatedAt = Date.now();
     localStorage.setItem(key, JSON.stringify(state));
   } catch {
-    // Ignore storage quota errors gracefully
+    // Ignore storage quota errors
   }
 }
 
-export function resetFarmState(farmId) {
-  const fresh = createInitialFarmState(farmId);
-  saveFarmState(farmId, fresh);
+export function resetFarmState(lang, avatarId) {
+  const fresh = createInitialFarmState(lang, avatarId || 'denim_boy');
+  saveFarmState(lang, fresh);
   return fresh;
 }
